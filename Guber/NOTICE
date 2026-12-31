@@ -1,0 +1,27 @@
+Guber
+A changed version of the addon Wuber 3.0.3, made on 2026-12-30. What was changed is listed in CHANGES.txt.
+
+Wuber is Copyright (c) 2026 Anita Lift, licensed under the GNU General Public License, version 3 only.
+  https://www.curseforge.com/wow/addons/wuber
+  https://github.com/WuberAddon/wuber
+Guber is not made, endorsed or supported by Wuber's author. The name Wuber is used only to say where the code comes from.
+
+Licence: all of Guber's code, the parts taken from Wuber and the parts written for Guber, is under the GNU General Public
+License, version 3 only (SPDX: GPL-3.0-only). The full text is in LICENSE. The Lua files in this folder are the complete source:
+nothing is compiled, packed or hidden. Guber comes without any warranty; see the licence.
+
+Pictures and sounds: the two pictures in Media (icon.tga, circle.tga) were drawn for Guber and are under the same licence. No
+picture, sound, font or logo of Wuber's is included. The sounds that play are the game's own, by number; no file of the game is
+included.
+
+Code from other projects that came with Wuber's:
+
+  Polestar: the localisation code in Core/Locale.lua and the dock and zeppelin coordinates in Core/Places.lua (W.CROSSINGS).
+    Copyright (c) 2026 The Polestar authors. Licensed under the GNU General Public License, version 3.
+    Adapted for Wuber, and shortened for Guber. The coordinates were derived from pfQuest (MIT License) and the CMaNGOS
+    classic-db (GNU General Public License, version 3).
+
+Guber can use the API of the addon OpenMap when that addon is installed. OpenMap is a separate project; none of its code is here.
+
+World of Warcraft, Blizzard Entertainment and related names are trademarks of Blizzard Entertainment, Inc. Guber is a fan-made
+addon. It is not made, endorsed or supported by Blizzard.

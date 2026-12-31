@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="GUBER_TOGGLE" category="BINDING_HEADER_GUBER">
+		if SlashCmdList and SlashCmdList["GUBER"] then SlashCmdList["GUBER"]("") end
+	</Binding>
+</Bindings>

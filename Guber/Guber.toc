@@ -1,0 +1,53 @@
+## Interface: 16001
+## Title: Guber
+## Notes: Book summons from other players in one simple window. Type /guber.
+## Version: 1.8.2
+## X-License: GPL-3.0-only
+## X-Based-On: Wuber 3.0.3 by Anita Lift
+## IconTexture: Interface\AddOns\Guber\Media\icon
+## OptionalDeps: Wuber, OpenMap
+## SavedVariables: GuberDB, GuberData
+
+Boot.lua
+Core\Registry.lua
+Core\Locale.lua
+Core\Base.lua
+Core\Stats.lua
+Core\Runtime.lua
+Core\Proof.lua
+Core\Words.lua
+Core\Places.lua
+Core\Flights.lua
+Core\FlightTimes.lua
+Net\Base.lua
+Net\Channels.lua
+Net\Counts.lua
+Net\Community.lua
+Net\Transport.lua
+Net\Beacons.lua
+Net\DriverList.lua
+Net\Requests.lua
+Net\Rides.lua
+Net\Favourites.lua
+Net\Discovery.lua
+Net\Vig.lua
+Net\Outreach.lua
+Net\Inbox.lua
+Net\Rings.lua
+Net\RingBudget.lua
+Net\RingGuard.lua
+Net\RingRider.lua
+Net\RingTurn.lua
+Net\RingList.lua
+Net\RingTrust.lua
+Net\GroupRoute.lua
+Net\Portal.lua
+Net\ChannelSlots.lua
+Net\ChannelScale.lua
+Net\ChannelSpread.lua
+UI\Kit.lua
+UI\Notes.lua
+UI\Shell.lua
+UI\Secure.lua
+UI\Rider\Pay.lua
+Board.lua

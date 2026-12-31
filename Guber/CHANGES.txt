@@ -1,0 +1,30 @@
+Guber is a changed version of the addon Wuber 3.0.3, copyright (c) 2026 Anita Lift, licensed GPL-3.0-only (see LICENSE and NOTICE).
+Guber is not made, endorsed or supported by Wuber's author. No warranty.
+
+Changed on 2026-12-30:
+- Board.lua: a new, single window for booking summons.
+- Boot.lua, and the first line of every other file: Guber's copy stays off while Wuber itself is on.
+- The addon's folder is called Guber and its saved settings GuberData, so nothing of an installed Wuber is touched.
+- Media/wordmark, Media/crest and Media/badge showed Wuber's logo and were replaced with new pictures.
+- 1.1.0: colours, shapes, letters, the minimap button (Media/icon) and the name in the texts are Guber's.
+- 1.2.0: milestones and the trophy shelf are no longer shown; in the wide window the trips stand in their place.
+- 1.3.0: Eats and Stowaways are switched off in the code; Wrapped, the week, the ride streak and the rider level are no longer shown.
+- 1.3.1: the driver's streak line is no longer shown.
+- 1.3.2: Guber's own look is put on once, over a theme picked earlier; the Food link is gone.
+- 1.8.2: the sounds are the game's own now and Media/circle is drawn anew, so no sound or picture of Wuber's is left in Guber.
+  NOTICE is written for Guber.
+- 1.8.1: the rest of the driver's side is taken out (own beacons, answers to other riders' lists, the search for a free channel
+  name to drive on) with statistics that nothing showed. Nothing looks or works differently.
+- 1.8.0: a click on the open world map no longer reaches the hidden Summon and Cancel buttons; short names, other spellings and
+  typos find a town; the network hears which town is looked at; drivers known only from another driver come after the others;
+  "WTB summon to" whispers get no answer; the window
+  keeps its top left corner; the switch "No pop-ups" is gone.
+- 1.7.1: Net/Update.lua is taken out: Guber no longer says that a newer Wuber is out.
+- 1.7.0: code that Guber's window, notes, minimap button and rides never use is taken out of every file: the driver's side, the
+  translations, the theme engine, milestones, tip mode, bounties, clickers, chat adverts and their [Book] links, the bug-report log.
+  UI/Notes.lua is new and stands in for Wuber's notes and minimap button.
+- 1.6.0: only Guber's window is left. Taken out: Drive, Wuber's window and its pages, the map pins, the marks over heads,
+  the effects, the themes and the /wuber commands. UI/Shell.lua is new and stands in for Wuber's window.
+- 1.5.0: a short settings page in Guber's own window; the older Settings keeps only Driving.
+- 1.4.0: the trips are shown in Guber's own window.
+- Bindings.xml: only the key that opens Guber.

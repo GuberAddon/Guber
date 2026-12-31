@@ -1,56 +1,49 @@
-# Wuber
+# Guber
 
-**[Get Wuber on CurseForge](https://www.curseforge.com/wow/addons/wuber)** · [Website](https://wuber.io/) · [Watch live](https://www.youtube.com/@WuberAddon/live) · [Support on Ko-fi](https://ko-fi.com/wuber)
+<img src="art/guber-logo-400.png" alt="Guber logo: a gold G on a round medal" width="120">
 
-**Wuber - Summoning Portals, Food & Water Delivery.** Warlock summon service and summoning portals, plus Mage conjured food and water delivery, in WoW Forever: book in one click.
+A small World of Warcraft addon for booking summons in WoW Forever. Type where you want to go, pick a driver, and press one button.
 
-Wuber is a World of Warcraft addon that lets you call a summon the way you would call a ride. It shows which Warlocks are online, where they are and what they charge, and you book one with a click. Warlocks can drive too: the Drive tab runs a queue, invites riders, opens the trade for the fare and keeps a small ledger.
+Guber is a fork of [Wuber](https://github.com/WuberAddon/wuber) by Anita Lift. It keeps the rider's part of Wuber and puts it in one new window. It is not made, endorsed or supported by Wuber's author.
 
-Summons are paid for in game gold between players; Wuber never takes or moves gold by itself and never sends a chat line without a click of yours, except the optional auto-reply a driver switches on.
+## What it does
 
-## For players
-Read the [player guide](docs/PLAYER-GUIDE.md).
+- Shows who is open now, where they can take you and what they charge
+- Finds a town or a driver by name, and sorts by price or place
+- Books in one click, with the price on the button
+- Tells you each step: join the group, wait, accept the summon, pay
+- Can alert you when a driver opens for a town you want
+- Keeps a list of your trips, the time you saved and what you spent
 
-In game, type `/wuber` (or `/ride`) to open Wuber. Useful subcommands: `/wuber advanced` (Simple/Advanced mode), `/wuber drive`, `/wuber price`, `/wuber ping`, `/wuber map`, `/wuber minimap`, `/wuber status`, `/wuber tips`, `/wuber why`, `/wuber updates`, `/wuber bug`, `/wuber test`, and `/wuber emblem`.
-
-In Settings under Window, the `Theme` control switches the Wuber window live without `/reload` (`Classic`, `Daylight`, `Night`, `Fel`).
+You pay your driver yourself, in the normal trade window.
 
 ## Install
-1. Get the latest version from [Wuber on CurseForge](https://www.curseforge.com/wow/addons/wuber) (or download the release zip from this repository's Releases when it has one).
-2. Unzip so that the folder `Wuber` sits inside your game's `Interface\AddOns` folder.
-3. Start the game, tick Wuber on the AddOns list and type `/wuber`.
 
-To run from a clone of this repository, copy (or link) the `Wuber` folder from the repository into `Interface\AddOns`.
+1. Download this repository (green **Code** button, then **Download ZIP**) and unzip it.
+2. Copy the `Guber` folder inside it into `World of Warcraft\_forever_\Interface\AddOns`.
+3. Start the game and type `/guber`.
 
-## Run the checks
-Wuber has a fake copy of the game's API, so the whole addon is tested without starting the game.
+You don't need Wuber. If both are installed, Guber uses the Wuber that is already running and only adds its own window.
 
-You need Lua 5.1 (not LuaJIT; the tests rely on 5.1's table order), Python 3, and Git Bash on Windows. See [docs/RUNNING-TESTS.md](docs/RUNNING-TESTS.md) for setup, what a pass looks like and where failures are written.
+## How it finds drivers
 
-    lua5.1 tools/check.lua                       # syntax, globals and bytecode
-    lua5.1 tests/run.lua "<text>"                # only tests whose name contains the text
-    lua5.1 tests/run.lua                         # every test (serial)
-    WUBER_LUA=lua5.1 bash tools/suite-par.sh .   # the whole suite in parallel shards
-    lua5.1 tools/layout-check.lua                # screens: nothing clipped or covered
-    python scrub-check.py . --patterns scrub-patterns.public.txt   # no personal data in the tree
-    python test_scrub_check.py                   # tests for the scrub checker itself
+Guber uses Wuber's network: hidden addon messages between players. The drivers it shows are players who use Wuber to sell summons. Guber has no driver mode, so to sell summons, use Wuber.
 
-## Layout
-- `Wuber/`: the addon (Core, Net, Drive, UI, FX, Theme, Media).
-- `tests/`: the fake game (tests/harness.lua) and the tests.
-- `tools/`: checks and the scripts that draw the textures.
-- `lab/`: an in-game test addon for what only the real game can show (the addon itself never mentions it).
-- `brand/`: logo art (not shipped in the addon).
-- `streamer-kit/`: OBS scenes, overlays and guides for players who stream with Wuber (not part of the addon; see its README).
-- `ARCHITECTURE.md`: what each file does and what it may use.
-- `AGENTS.md`, `ROLES.md`, `CODE-RULES.md`: how a person or an AI assistant should work in this repository.
+## What changed from Wuber
 
-## Contributing
-Work is tracked in the Issues tab. Open a branch, make the change with a test, open a pull request. Any new words that players see need the maintainer's approval first. See CONTRIBUTING.md.
+Guber is based on Wuber 3.0.3.
 
-## Credits
-Font: Inter (SIL Open Font License 1.1). Logo art by Anita Lift. Arcane effects pack: six pieces from the Google pack and three from the Claude pack, rendered with Blender (see docs/FX-REPORT.md).
+- New: one window for booking, trips and settings, with its own look and icon
+- Removed: driver mode, food and water orders, map pins, effects, themes, milestones and translations
+- The rest of the code is Wuber's, cut down to what the window uses
 
-## Licence
-GNU General Public License, version 3 only (GPL-3.0-only; see LICENSE). Releases tagged before this change stay under the MIT License. Inter fonts are under the SIL Open Font License; the art and logo are not relicensed (see NOTICE and docs/THIRD-PARTY.md).
-World of Warcraft is a trademark of Blizzard Entertainment; Wuber is not affiliated with Blizzard.
+The full list is in [Guber/CHANGES.txt](Guber/CHANGES.txt). Wuber's own history is kept in this repository.
+
+## License and credits
+
+GPL-3.0-only, the same as Wuber. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+- Wuber: Copyright (c) 2026 Anita Lift
+- Localisation code and travel coordinates from Polestar: Copyright (c) 2026 The Polestar authors
+
+World of Warcraft is a trademark of Blizzard Entertainment. Guber is a fan-made addon and is not affiliated with Blizzard.

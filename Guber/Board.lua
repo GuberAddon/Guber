@@ -1,0 +1,1189 @@
+-- Guber's window for booking summons. The network under it is the addon Wuber's (by Anita Lift, GPL-3.0-only).
+-- This file is GPL-3.0-only too. It is not made or supported by Wuber's author.
+--
+-- Wuber does all the networking, whispering and group handling. This file only draws a window from Wuber's public
+-- table (the global `Wuber`) and tells Wuber which drawn buttons are "request" and "cancel" (UI.Slot). Wuber then
+-- lays its own secure button over them, with all of its price and double-click checks.
+
+local _, own = ...
+local W = Wuber -- Guber's own copy of Wuber's network, or the installed Wuber when that is on (Boot.lua)
+local ALONE = W ~= nil and W == own
+local VERSION = "1.8.2"
+local Board = {}
+Guber = Board
+
+local WIDTH, HEIGHT, PAD = 350, 568, 14
+local ROWS, ROW_H = 6, 42
+local CHIPS, CHIP_ROWS, CHIP_H = 30, 6, 30 -- town buttons at most, their rows at most, and a row's height
+
+local latin = not ({ koKR = true, zhCN = true, zhTW = true, ruRU = true })[GetLocale and GetLocale() or "enUS"]
+local TITLE_FONT = latin and "Fonts\\FRIZQT__.TTF" or STANDARD_TEXT_FONT
+local BODY_FONT = latin and "Fonts\\ARIALN.TTF" or STANDARD_TEXT_FONT
+
+local C = {
+	panel = { 0.090, 0.078, 0.067 }, header = { 0.137, 0.118, 0.094 }, menu = { 0.169, 0.145, 0.114 },
+	field = { 0.051, 0.043, 0.035 }, border = { 0.42, 0.337, 0.188 }, line = { 0.231, 0.2, 0.153 },
+	edge = { 0.522, 0.459, 0.322 }, red = { 0.49, 0.086, 0.063 }, redHot = { 0.62, 0.12, 0.09 }, redEdge = { 0.753, 0.541, 0.18 },
+	gold = { 1, 0.82, 0 }, warn = { 1, 0.42, 0.34 }, text = { 0.925, 0.898, 0.839 }, muted = { 0.722, 0.678, 0.596 }, dim = { 0.627, 0.584, 0.498 },
+	driver = { 0.639, 0.643, 0.96 },
+}
+
+local f -- the window
+local state = { query = "", sort = "price", offset = 0 } -- key: the picked driver; hand: the player picked them
+local mine = {} -- ride id -> true: booked while this window was open
+
+---------------------------------------------------------------------------
+-- Drawing helpers
+---------------------------------------------------------------------------
+
+local function fill(parent, color, layer)
+	local t = parent:CreateTexture(nil, layer or "BACKGROUND")
+	t:SetColorTexture(color[1], color[2], color[3], 1)
+	return t
+end
+
+local function box(frame, color, edge)
+	frame.bg = fill(frame, color, "BACKGROUND")
+	frame.bg:SetAllPoints(frame)
+	if not edge then return end
+	for i = 1, 4 do
+		local t = fill(frame, edge, "BORDER")
+		if i <= 2 then
+			t:SetHeight(1)
+			local p = i == 1 and "TOP" or "BOTTOM"
+			t:SetPoint(p .. "LEFT", frame, p .. "LEFT", 0, 0)
+			t:SetPoint(p .. "RIGHT", frame, p .. "RIGHT", 0, 0)
+		else
+			t:SetWidth(1)
+			local p = i == 3 and "LEFT" or "RIGHT"
+			t:SetPoint("TOP" .. p, frame, "TOP" .. p, 0, 0)
+			t:SetPoint("BOTTOM" .. p, frame, "BOTTOM" .. p, 0, 0)
+		end
+	end
+end
+
+local function label(parent, size, color, font, justify)
+	local s = parent:CreateFontString(nil, "OVERLAY")
+	s:SetFont(font or BODY_FONT, size, "")
+	s:SetTextColor(color[1], color[2], color[3])
+	s:SetJustifyH(justify or "LEFT")
+	return s
+end
+
+local function rule(parent, y, inset)
+	local t = fill(parent, C.line, "ARTWORK")
+	t:SetHeight(1)
+	t:SetPoint("TOPLEFT", parent, "TOPLEFT", inset or 0, y)
+	t:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -(inset or 0), y)
+	return t
+end
+
+-- kind: "main" (red and gold), "plain" (outlined), "bare" (text only)
+local function button(parent, kind, text, size, onClick)
+	local b = CreateFrame("Button", nil, parent)
+	b:RegisterForClicks("LeftButtonUp")
+	local rest = kind == "main" and C.red or kind == "plain" and C.header or nil
+	local hot = kind == "main" and C.redHot or C.menu
+	if rest then box(b, rest, kind == "main" and C.redEdge or C.edge) end
+	b.label = label(b, size or 14, kind == "main" and C.gold or C.text, nil, "CENTER")
+	b.label:SetPoint("CENTER", b, "CENTER", 0, 0)
+	b.label:SetText(text or "")
+	b:SetScript("OnEnter", function(self)
+		if self.bg and not self.chosen then self.bg:SetColorTexture(hot[1], hot[2], hot[3], 1)
+		elseif not self.bg then self.label:SetAlpha(0.7) end
+	end)
+	b:SetScript("OnLeave", function(self)
+		if self.bg and not self.chosen then self.bg:SetColorTexture(rest[1], rest[2], rest[3], 1)
+		elseif not self.bg then self.label:SetAlpha(1) end
+	end)
+	if onClick then b:SetScript("OnClick", onClick) end
+	return b
+end
+
+local function shown(region, on) if on then region:Show() else region:Hide() end end
+
+-- The game lays a text out again at every SetText, so one that says the same already is left alone.
+local function say(s, text)
+	if s.said ~= text then
+		s.said = text
+		s:SetText(text)
+	end
+end
+local function tint(s, c)
+	if s.tint ~= c then
+		s.tint = c
+		s:SetTextColor(c[1], c[2], c[3])
+	end
+end
+
+---------------------------------------------------------------------------
+-- What Wuber knows
+---------------------------------------------------------------------------
+
+local UI, Secure, Kit -- Wuber's own parts, looked up at login
+
+-- nil when everything this window needs is there, else what is missing (a Wuber update may move things)
+local function missing()
+	if type(W) ~= "table" then return "Wuber" end
+	UI = W.UI
+	local mod = type(W.Mod) == "function" and W.Mod or function() end
+	Secure, Kit = mod("UI.Secure"), mod("UI.Kit")
+	if type(UI) ~= "table" then return "UI" end
+	for _, name in ipairs({ "Slot", "Picked", "Drivers", "Driver", "Ride", "Show", "Toggle", "Dismiss", "PayTotal", "SyncSecure" }) do
+		if type(UI[name]) ~= "function" then return "UI." .. name end
+	end
+	for _, name in ipairs({ "MoneyShown", "PlaceLabel", "PlaceFromWords", "Listen", "IsWatched", "ToggleWatch" }) do
+		if type(W[name]) ~= "function" then return name end
+	end
+	if type(Secure) ~= "table" or type(Secure.requestBlock) ~= "function" or type(Secure.BLOCK_TEXT) ~= "table" then return "UI.Secure" end
+	if type(Kit) ~= "table" or type(Kit.cancellable) ~= "function" or type(Kit.rideActive) ~= "function"
+		or type(Kit.S) ~= "function" or type(Kit.N) ~= "function" then return "UI.Kit" end
+	return nil
+end
+
+local function onTheHouse(d)
+	return type(W.GuildRideWith) == "function" and W.GuildRideWith(d) == true
+end
+local function priceOf(d) return onTheHouse(d) and "Free" or W.MoneyShown(d.price) end
+
+local STATE = { open = 1, busy = 2, paused = 3 }
+
+-- Every driver Wuber lists, as one small table each that is kept and filled again: making new ones at every redraw was
+-- nearly all this window cost. "rows" are Wuber's own (only read here), without the full view it makes for its own pages.
+local pool, round, all = {}, 0, {}
+local function gather()
+	round = round + 1
+	local n = 0
+	for _, raw in ipairs(UI.Drivers(nil, "rows")) do
+		local name = Kit.S(raw.name)
+		local key = Kit.S(raw.key) or name and W.Key(name)
+		local d = key and pool[key]
+		if name and key and not (d and d.round == round) then
+			if not d then
+				d = { key = key }
+				pool[key] = d
+			end
+			d.round = round
+			local dest, price, free = Kit.S(raw.dest) or "Unknown", math.max(0, Kit.N(raw.price) or 0), onTheHouse(raw)
+			if d.name ~= name or d.dest ~= dest then
+				d.name, d.dest = name, dest
+				d.short = W.ShowName(name, "driver")
+				d.place = W.PlaceLabel(dest) or dest
+				d.words = (d.place .. "\n" .. dest .. "\n" .. name):lower()
+			end
+			if d.price ~= price or d.free ~= free then
+				d.price, d.free, d.cost = price, free, free and 0 or price
+				d.fare = free and "Free" or W.MoneyShown(price)
+			end
+			local s = Kit.S(raw.state)
+			d.state = s and STATE[s] and s or "paused"
+			d.told = raw.told == true -- (known only from another driver's list: price and state may be old)
+			n = n + 1
+			all[n] = d
+		end
+	end
+	for i = #all, n + 1, -1 do all[i] = nil end
+	for key, d in pairs(pool) do if d.round ~= round then pool[key] = nil end end
+end
+
+local function before(a, b)
+	local sa, sb = STATE[a.state], STATE[b.state]
+	if sa ~= sb then return sa < sb end
+	if a.told ~= b.told then return b.told end
+	if state.sort == "place" and a.place ~= b.place then return a.place < b.place end
+	if a.cost ~= b.cost then return a.cost < b.cost end
+	return a.key < b.key
+end
+
+-- The drivers for what is typed: open ones first, those heard themselves before those known from another driver, then by price (or place). Nobody is moved up for any other reason.
+-- Worked out again only when Wuber had news, something was typed or the order changed (and every 5 s, to be sure).
+local rows, open, query, order, gatheredAt = {}, 0, nil, nil, 0
+local named = {} -- the towns that the typed words may mean ("og", "rachet"), where the words themselves are on no row
+
+-- Reads the typed words as a town. Wuber's network asks after the drivers of the one town that is looked at (UI.RiderPlaces).
+local function readTown(q)
+	local place, choices
+	if q ~= "" then place, choices = W.PlaceFromWords(q, true) end
+	if ALONE then Kit.ui.wherePlace = type(place) == "table" and Kit.S(place.name) or nil end
+	for i = #named, 1, -1 do named[i] = nil end
+	if q == "" then return end
+	if #q > 3 then -- (a short name may be a part of anything: it always counts. A longer one only when no row has the words)
+		for _, d in ipairs(all) do if d.words:find(q, 1, true) then return end end
+	end
+	for _, p in ipairs(type(place) == "table" and { place } or type(choices) == "table" and choices or {}) do
+		if type(p) == "table" and Kit.S(p.name) then named[#named + 1] = p.name end
+	end
+end
+local function fits(d, q)
+	if q == "" or d.words:find(q, 1, true) then return true end
+	for _, name in ipairs(named) do if W.GoesTo(d.dest, name) then return true end end
+	return false
+end
+
+local topPlaces
+local function drivers()
+	local fresh = f.stale or GetTime() - gatheredAt >= 5
+	if fresh then
+		f.stale, gatheredAt = false, GetTime()
+		gather()
+		f.towns = topPlaces(all)
+	end
+	if fresh or query ~= state.query or order ~= state.sort then
+		query, order, open = state.query, state.sort, 0
+		local q, n = query:lower():gsub("^%s+", ""):gsub("%s+$", ""), 0
+		readTown(q)
+		for _, d in ipairs(all) do
+			if fits(d, q) then
+				n = n + 1
+				rows[n] = d
+				if d.state == "open" then open = open + 1 end
+			end
+		end
+		for i = #rows, n + 1, -1 do rows[i] = nil end
+		table.sort(rows, before)
+	end
+	return rows, open, all
+end
+
+-- the places with an open driver, those with the most first
+function topPlaces(all)
+	local count, list = {}, {}
+	for _, d in ipairs(all) do
+		if d.state == "open" then
+			if not count[d.place] then
+				count[d.place] = 0
+				list[#list + 1] = d.place
+			end
+			count[d.place] = count[d.place] + 1
+		end
+	end
+	table.sort(list, function(a, b)
+		if count[a] ~= count[b] then return count[a] > count[b] end
+		return a < b
+	end)
+	return list
+end
+
+-- the place an alert would be for: the one typed, or any driver at all when nothing is typed
+local function alertPlace()
+	if state.query:gsub("%s", "") == "" then return W.WATCH_ANY end
+	local place, choices = W.PlaceFromWords(state.query, true)
+	place = place or (type(choices) == "table" and choices[1]) or nil
+	return type(place) == "table" and type(place.name) == "string" and place.name or nil
+end
+
+---------------------------------------------------------------------------
+-- The one screen: search on top, the drivers, and under them the picked driver or the ride under way
+---------------------------------------------------------------------------
+
+local redraw
+
+-- the player did something: what the last ride said has been read
+local function seen()
+	local rv = UI.Ride()
+	if rv and not Kit.rideActive(rv) then state.seen = rv.id end
+end
+
+local function search(text)
+	state.query, state.offset, state.key, state.hand, state.skip = text, 0, nil, false, nil
+	seen()
+	redraw()
+end
+
+local function buildTop(p)
+	local e = CreateFrame("EditBox", nil, p)
+	e:SetPoint("TOPLEFT", p, "TOPLEFT", PAD, -10)
+	e:SetSize(WIDTH - PAD * 2, 32)
+	box(e, C.field, C.edge)
+	e:SetFont(BODY_FONT, 15, "")
+	e:SetTextColor(C.text[1], C.text[2], C.text[3])
+	e:SetTextInsets(10, 10, 0, 0)
+	e:SetAutoFocus(false)
+	e:SetMaxLetters(40)
+	e.hint = label(e, 14, C.dim)
+	e.hint:SetPoint("LEFT", e, "LEFT", 10, 0)
+	e.hint:SetText("Where to? Town or driver name")
+	e:SetScript("OnTextChanged", function(self)
+		local text = self:GetText() or ""
+		shown(self.hint, text == "")
+		if text ~= state.query then search(text) end
+	end)
+	e:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	f.search = e
+
+	f.chips = {}
+	for i = 1, CHIPS do
+		local b = button(p, "plain", "", 12)
+		b:SetSize(60, 26)
+		b:Hide()
+		b.label:SetWordWrap(false)
+		b:SetScript("OnClick", function(self)
+			e:ClearFocus()
+			search(self.place or "")
+			e:SetText(self.place or "")
+		end)
+		f.chips[i] = b
+	end
+
+	local low = f.low
+	f.count = label(low, 13, C.muted)
+	f.count:SetPoint("TOPLEFT", low, "TOPLEFT", PAD, -88)
+	f.count:SetWidth(WIDTH - PAD * 2 - 115)
+	f.count:SetWordWrap(false)
+	f.sort = button(low, "bare", "", 13, function()
+		state.sort, state.offset = state.sort == "price" and "place" or "price", 0
+		redraw()
+	end)
+	f.sort:SetSize(110, 24)
+	f.sort:SetPoint("TOPRIGHT", low, "TOPRIGHT", -PAD, -83)
+	f.sort.label:ClearAllPoints()
+	f.sort.label:SetPoint("RIGHT", f.sort, "RIGHT", 0, 0)
+	f.sort.label:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+end
+
+local function buildList(p)
+	local list = CreateFrame("Frame", nil, p)
+	list:SetPoint("TOPLEFT", p, "TOPLEFT", 1, -110)
+	list:SetSize(WIDTH - 2, ROWS * ROW_H + 2)
+	list:EnableMouseWheel(true)
+	list:SetScript("OnMouseWheel", function(_, delta)
+		state.offset = math.max(0, state.offset - delta)
+		redraw()
+	end)
+	rule(list, 0)
+	f.list, f.rows = list, {}
+	for i = 1, ROWS do
+		local r = CreateFrame("Button", nil, list)
+		r:RegisterForClicks("LeftButtonUp")
+		r:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -(i - 1) * ROW_H - 1)
+		r:SetSize(WIDTH - 2, ROW_H)
+		r.bg = fill(r, C.menu, "BACKGROUND")
+		r.bg:SetAllPoints(r)
+		r.bar = fill(r, C.gold, "ARTWORK")
+		r.bar:SetWidth(3)
+		r.bar:SetPoint("TOPLEFT", r, "TOPLEFT", 0, 0)
+		r.bar:SetPoint("BOTTOMLEFT", r, "BOTTOMLEFT", 0, 1)
+		rule(r, -ROW_H + 1)
+		r.place = label(r, 15, C.text)
+		r.place:SetPoint("TOPLEFT", r, "TOPLEFT", PAD, -5)
+		r.place:SetWidth(200)
+		r.place:SetWordWrap(false)
+		r.name = label(r, 13, C.driver)
+		r.name:SetPoint("TOPLEFT", r, "TOPLEFT", PAD, -23)
+		r.name:SetWidth(200)
+		r.name:SetWordWrap(false)
+		r.price = label(r, 15, C.text, nil, "RIGHT")
+		r.price:SetPoint("TOPRIGHT", r, "TOPRIGHT", -PAD, -5)
+		r.away = label(r, 13, C.muted, nil, "RIGHT")
+		r.away:SetPoint("TOPRIGHT", r, "TOPRIGHT", -PAD, -23)
+		r:SetScript("OnEnter", function(self)
+			if self.driver and self.driver.state == "open" and not state.riding then self.bg:Show() end
+		end)
+		r:SetScript("OnLeave", function(self) shown(self.bg, self.chosen) end)
+		r:SetScript("OnClick", function(self)
+			local d = self.driver
+			if not d or d.state ~= "open" or state.riding then return end
+			if GetTime() - (f.movedAt or 0) < 0.4 then return end -- (the list has just moved under the mouse)
+			state.key, state.hand = d.key, true
+			seen()
+			f.search:ClearFocus()
+			UI.Picked("request")
+			redraw()
+		end)
+		f.rows[i] = r
+	end
+	f.thumb = fill(list, C.edge, "OVERLAY")
+	f.thumb:SetWidth(3)
+
+	local none = CreateFrame("Frame", nil, p)
+	none:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -110)
+	none:SetSize(WIDTH, ROWS * ROW_H)
+	none.title = label(none, 18, C.text, TITLE_FONT)
+	none.title:SetPoint("TOPLEFT", none, "TOPLEFT", 28, -40)
+	none.title:SetWidth(WIDTH - 56)
+	none.help = label(none, 14, C.muted)
+	none.help:SetPoint("TOPLEFT", none.title, "BOTTOMLEFT", 0, -8)
+	none.help:SetWidth(WIDTH - 56)
+	none.alert = button(none, "plain", "", 15, function()
+		local place = alertPlace()
+		if place then W.ToggleWatch(place) end
+		redraw()
+	end)
+	none.alert:SetSize(WIDTH - 56, 38)
+	none.alert:SetPoint("TOPLEFT", none, "TOPLEFT", 28, -140)
+	f.none = none
+end
+
+-- What the last ride came to, until the player picks or types something: words, or nil
+local ENDS = { declined = "%s said no", timeout = "%s didn't answer", cancelled = "Summon cancelled",
+	failed = "That summon didn't work", done = "All done" }
+local function lastRide()
+	local rv = UI.Ride()
+	if not rv or Kit.rideActive(rv) then return nil end
+	if rv.state ~= "done" and rv.driverKey and state.after ~= rv.id then
+		state.after = rv.id
+		state.skip = state.skip or {}
+		state.skip[rv.driverKey] = true -- (not picked by itself again; a click on their row still does)
+		if state.key == rv.driverKey then state.key, state.hand = nil, false end
+	end
+	local gone = UI.state and UI.state.dismissed
+	if state.seen == rv.id or type(gone) == "table" and gone[rv.id] then return nil end
+	return (ENDS[rv.state] or ENDS.failed):format(rv.short)
+end
+
+-- Picks the cheapest ready driver by itself, but only once the search leaves one town. The player's own pick always stays.
+local function autoPick(rows)
+	if state.hand then return end
+	local best, town
+	if state.query:gsub("%s", "") ~= "" then
+		for _, d in ipairs(rows) do
+			if d.state == "open" then
+				if town and town ~= d.place then best = nil break end
+				town = d.place
+				if not (state.skip and state.skip[d.key]) and (not best or before(d, best)) then
+					best = d
+				end
+			end
+		end
+	end
+	if state.key and best and f.ask:IsShown() and f.ask:IsMouseOver() then -- (about to click: nobody is swapped under the mouse)
+		for _, d in ipairs(rows) do if d.key == state.key and d.state == "open" then return end end
+	end
+	state.key = best and best.key or nil
+end
+
+-- Room for this many rows of town buttons. The window grows downward: its top left corner stays where it is.
+local function fitTowns(n)
+	if n == f.chipRows then return end
+	f.chipRows, f.movedAt = n, GetTime()
+	local left, top = f:GetLeft(), f:GetTop()
+	if left and top then
+		f:ClearAllPoints()
+		f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+	end
+	f:SetHeight(HEIGHT + (n - 1) * CHIP_H)
+	f.low:ClearAllPoints()
+	f.low:SetPoint("TOPLEFT", f.low:GetParent(), "TOPLEFT", 0, -(n - 1) * CHIP_H)
+	pcall(UI.SyncSecure) -- (Wuber's own button goes along with Summon and Cancel)
+end
+
+local function drawList(rows, open, all, note)
+	local places = f.towns
+	local q = state.query:lower()
+	local sign = q .. "|" .. table.concat(places, "|")
+	if sign ~= f.townSign or f.opening then
+		f.townSign = sign
+		local x, line = PAD, 1
+		for i, b in ipairs(f.chips) do
+			b.place = i == 1 and "" or places[i - 1]
+			if b.place then
+				local on = q == b.place:lower()
+				local bg, fg = on and C.gold or C.header, on and C.panel or C.text
+				b.chosen = on
+				b.bg:SetColorTexture(bg[1], bg[2], bg[3], 1)
+				b.label:SetTextColor(fg[1], fg[2], fg[3])
+				say(b.label, i == 1 and "Anywhere" or b.place)
+				-- each as wide as its name; the next row when it does not fit any more
+				local w = math.min(WIDTH - PAD * 2, math.ceil(b.label:GetStringWidth()) + 16)
+				if x + w > WIDTH - PAD and x > PAD then x, line = PAD, line + 1 end
+				if line > CHIP_ROWS then
+					b.place = nil
+				else
+					b:SetWidth(w)
+					b:ClearAllPoints()
+					b:SetPoint("TOPLEFT", b:GetParent(), "TOPLEFT", x, -50 - (line - 1) * CHIP_H)
+					x = x + w + 5
+				end
+			end
+			shown(b, b.place ~= nil)
+		end
+		line = math.min(line, CHIP_ROWS)
+		-- (while it is open it only grows: nothing jumps up and down as drivers come and go)
+		if line > f.chipRows or f.opening then fitTowns(line) end
+		f.opening = false
+	end
+	local any = #rows > 0
+	local c = note and C.gold or C.muted
+	tint(f.count, c)
+	say(f.count, note or any and (open == 1 and "1 driver ready" or open .. " drivers ready") or "")
+	say(f.sort.label, state.sort == "price" and "Sorted by price" or "Sorted by place")
+	shown(f.sort, any)
+	shown(f.list, any)
+	shown(f.none, not any and not state.riding)
+	f.list:SetAlpha(state.riding and 0.4 or 1)
+	if not any then
+		local none, typed = f.none, state.query:gsub("%s", "") ~= ""
+		local place = alertPlace()
+		say(none.title, typed and "Nobody is driving there now" or "No drivers found yet")
+		say(none.help, place and "Set an alert and you can close this window. It lasts 24 hours."
+			or typed and "No town or driver by that name." or "Still looking.")
+		shown(none.alert, place ~= nil)
+		if place then say(none.alert.label, W.IsWatched(place) and "Alert on. Click to turn off" or "Tell me when one opens") end
+		return
+	end
+	state.offset = math.max(0, math.min(state.offset, #rows - ROWS))
+	for i, r in ipairs(f.rows) do
+		local d = rows[i + state.offset]
+		shown(r, d ~= nil)
+		r.driver = d
+		r.chosen = d ~= nil and d.key == state.key and not state.riding
+		shown(r.bg, r.chosen)
+		shown(r.bar, r.chosen)
+		if d then
+			say(r.place, d.place)
+			say(r.name, d.short)
+			say(r.price, d.fare)
+			say(r.away, d.state == "busy" and "Busy" or d.state == "paused" and "Paused" or "")
+			r.place:SetAlpha(d.state == "open" and 1 or 0.6)
+			r.price:SetAlpha(d.state == "open" and 1 or 0.6)
+		end
+	end
+	local more = #rows > ROWS
+	shown(f.thumb, more)
+	if more then
+		local track = ROWS * ROW_H
+		local h = math.max(24, track * ROWS / #rows)
+		f.thumb:SetHeight(h)
+		f.thumb:ClearAllPoints()
+		f.thumb:SetPoint("TOPRIGHT", f.list, "TOPRIGHT", -1, -(track - h) * state.offset / (#rows - ROWS))
+	end
+end
+
+local STEPS = { "Asked", "Accepted", "In group", "Portal", "Arrived" }
+
+local function buildPanel(p)
+	local a = CreateFrame("Frame", nil, f.low)
+	a:SetPoint("TOPLEFT", f.low, "TOPLEFT", 1, -(114 + ROWS * ROW_H))
+	a:SetSize(WIDTH - 2, 132)
+	box(a, C.header)
+	rule(a, 0)
+	a.title = label(a, 19, C.text, TITLE_FONT)
+	a.title:SetPoint("TOPLEFT", a, "TOPLEFT", PAD, -12)
+	a.title:SetWidth(218)
+	a.title:SetWordWrap(false)
+	a.price = label(a, 18, C.gold, nil, "RIGHT")
+	a.price:SetPoint("TOPRIGHT", a, "TOPRIGHT", -PAD, -12)
+	a.help = label(a, 14, C.text)
+	a.help:SetPoint("TOPLEFT", a, "TOPLEFT", PAD, -37)
+	a.help:SetWidth(WIDTH - PAD * 2)
+	a.help:SetWordWrap(false)
+	a.small = label(a, 13, C.muted)
+	a.small:SetPoint("TOPLEFT", a, "TOPLEFT", PAD, -57)
+	a.small:SetWidth(WIDTH - PAD * 2)
+	a.small:SetWordWrap(false)
+
+	f.ask = button(a, "main", "", 17) -- (its click is Wuber's: UI.Slot)
+	f.ask:SetSize(WIDTH - PAD * 2 - 2, 42)
+	f.ask:SetPoint("BOTTOMLEFT", a, "BOTTOMLEFT", PAD, 8)
+	f.leave = button(a, "plain", "Leave group", 15, function(self)
+		if GetTime() - (self.came or 0) < 0.5 then return end -- (a click meant for Summon, which was here a moment ago)
+		local booking = W.Mod("UI.Rider.Booking")
+		local leave = UI.LeaveGroup or type(booking) == "table" and booking.leaveGroup -- (alone: UI/Shell.lua; else Wuber's own)
+		if type(leave) == "function" then leave() end
+	end)
+	f.leave:SetSize(WIDTH - PAD * 2 - 2, 42)
+	f.leave:SetPoint("BOTTOMLEFT", a, "BOTTOMLEFT", PAD, 8)
+	f.leave:Hide()
+	f.leave:SetScript("OnShow", function(self) self.came = GetTime() end)
+	-- (up in the corner, never where Summon was: a double click must not ask and cancel)
+	f.cancel = button(a, "plain", "Cancel", 13)
+	f.cancel:SetSize(70, 26)
+	f.cancel:SetPoint("TOPRIGHT", a, "TOPRIGHT", -PAD, -8)
+
+	a.steps = {}
+	local w = (WIDTH - PAD * 2 - 18) / #STEPS
+	for i, name in ipairs(STEPS) do
+		local t = fill(a, C.line, "ARTWORK")
+		t:SetSize(w, 6)
+		t:SetPoint("TOPLEFT", a, "TOPLEFT", PAD + (i - 1) * (w + 4), -88)
+		local s = label(a, 12, C.dim, nil, "CENTER")
+		s:SetPoint("TOP", t, "BOTTOM", 0, -5)
+		s:SetText(name)
+		a.steps[i] = { bar = t, name = s }
+	end
+	f.panel = a
+
+	local links = { { "Ride", "ride" }, { "Trips", "trips" }, { "Settings", "settings" } }
+	f.links = {}
+	local lw = (WIDTH - 2) / #links
+	for i, it in ipairs(links) do
+		local b = button(p, "bare", it[1], 13, function()
+			f.view(it[2])
+			redraw()
+		end)
+		b.view = it[2]
+		b:SetSize(lw, 28)
+		b:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 1 + (i - 1) * lw, 2)
+		tint(b.label, C.muted)
+		f.links[i] = b
+	end
+end
+
+local function drawPick(all)
+	local a = f.panel
+	local d = state.key and UI.Driver(state.key) or nil
+	if not d then
+		local lost = state.key ~= nil
+		say(a.title, lost and "They went offline" or "Pick a driver")
+		say(a.help, lost and "Pick another driver from the list." or #all > 0 and "Click one above, or type where you want to go." or "")
+		say(a.small, "")
+		say(a.price, "")
+		shown(f.leave, false)
+		shown(f.ask, false)
+		UI.Slot("request", f.ask, nil, "gone")
+		return
+	end
+	local why = Secure.requestBlock(d.key)
+	if not why and d.state ~= "open" then why = "busy" end
+	say(a.title, W.PlaceLabel(d.dest) or d.dest)
+	say(a.price, priceOf(d))
+	say(a.help, "With " .. (d.short or d.name))
+	local words = why == "busy" and "They are busy now. Pick another driver."
+		or why and (Secure.BLOCK_TEXT[why] or "This driver can't take you right now.") or "You pay when you arrive, in the trade window."
+	if why == "purse" and Secure.needWords and W.DriverList and W.DriverList.Lacks then
+		words = Secure.needWords(W.DriverList.Lacks(d))
+	end
+	local c = why and C.gold or C.muted
+	tint(a.small, c)
+	say(a.small, words)
+	shown(f.leave, why == "group")
+	shown(f.ask, why ~= "group")
+	f.ask:SetAlpha(why and 0.45 or 1)
+	say(f.ask.label, why and "Summon me" or onTheHouse(d) and "Summon me for free" or "Summon me for " .. W.MoneyShown(d.price))
+	if not why then
+		UI.Slot("request", f.ask, { key = d.key, price = d.price, place = d.dest, house = onTheHouse(d) or nil })
+	else
+		UI.Slot("request", f.ask, nil, why == "busy" and words or why)
+	end
+end
+
+-- the headline, the line under it and the step now
+local function rideWords(rv)
+	local s = rv.state
+	if rv.portalUp then
+		-- (the game's own box is asked where it leads: a summoner who stands somewhere else is said)
+		local good, fine, where = pcall(W.SummonerMapOK or function() end, rv.raw)
+		if good and fine == false then
+			return "Check first", type(where) == "string" and "Your summoner is in " .. where .. "." or "Nobody in your group is at that place.", 4
+		end
+		return "Click Accept", "The game is asking if you want to be summoned.", 4
+	end
+	if rv.raw.otherGroup and (s == "accepted" or s == "invited") then
+		return "Leave your group first", "Then " .. rv.short .. " can invite you.", 2
+	end
+	if s == "requesting" then return "Asking " .. rv.short, "Waiting for a reply.", 1 end
+	if s == "accepted" then return "Driver accepted", "A group invite is next.", 2 end
+	if s == "invited" then
+		return "Join their group", rv.raw.autoAccepted and "Your invite is being accepted for you." or "Accept the group invite.", 2
+	end
+	if s == "arrived" or s == "paying" then
+		if rv.raw.paid then return "You have arrived", "Paid. Thank you!", 6 end
+		local due = UI.PayTotal(rv) or 0
+		if due <= 0 then return "You have arrived", "Nothing to pay.", 5 end
+		return "You have arrived", "Pay " .. (rv.payto or rv.short) .. " " .. W.MoneyShown(due) .. " in the trade window.", 5
+	end
+	return "Stay where you are", "The portal is being opened for you.", 3
+end
+
+-- what is wrong with the open trade (somebody else's, or far too much gold), or nil. (An installed Wuber says it under the trade.)
+local function tradeWarning()
+	local pay, t = ALONE and W.Mod("UI.Rider.Pay") or nil, TradeFrame
+	if not pay or not pay.Strip or not (t and t:IsShown()) then return nil end
+	local s = pay.Strip({})
+	return (s.warn or s.once) and "Don't pay this trade: it isn't your driver." or s.over
+end
+
+local function drawRide(rv)
+	local a = f.panel
+	local title, help, at = rideWords(rv)
+	say(a.title, title)
+	say(a.price, "")
+	say(a.help, help)
+	local bad = tradeWarning()
+	tint(a.small, bad and C.warn or C.muted)
+	say(a.small, bad or rv.short .. " to " .. (W.PlaceLabel(rv.dest) or rv.dest)
+		.. (rv.price and rv.price > 0 and ", " .. W.MoneyShown(rv.price) or ""))
+	for i, s in ipairs(a.steps) do
+		local c = i == at and C.gold or i < at and C.redEdge or C.line
+		s.bar:SetColorTexture(c[1], c[2], c[3], 1)
+		c = i == at and C.gold or i < at and C.text or C.dim
+		tint(s.name, c)
+	end
+	shown(f.leave, false)
+	shown(f.ask, false)
+	UI.Slot("request", f.ask, nil, "active")
+end
+
+---------------------------------------------------------------------------
+-- The trips, in the place of the drivers: three numbers, and every ride under them
+---------------------------------------------------------------------------
+
+local TRIP_TOP, TRIP_ROWS = 104, 13 -- the room over the list, and the most rows a tall window has room for
+
+local function buildTrips(p)
+	local a = CreateFrame("Frame", nil, p)
+	a:SetPoint("TOPLEFT", p, "TOPLEFT", 1, 0)
+	a:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -1, 32)
+	a:Hide()
+	a:EnableMouseWheel(true)
+	a:SetScript("OnMouseWheel", function(_, delta)
+		state.tripOffset = math.max(0, (state.tripOffset or 0) - delta)
+		redraw()
+	end)
+	a.sums = {}
+	local w = (WIDTH - 2 - PAD * 2) / 3
+	for i, name in ipairs({ "Rides", "Time saved", "Spent" }) do
+		local n = label(a, 19, C.gold, TITLE_FONT)
+		n:SetPoint("TOPLEFT", a, "TOPLEFT", PAD + (i - 1) * w, -16)
+		n:SetWidth(w - 4)
+		n:SetWordWrap(false)
+		local s = label(a, 13, C.muted)
+		s:SetPoint("TOPLEFT", a, "TOPLEFT", PAD + (i - 1) * w, -40)
+		s:SetText(name)
+		a.sums[i] = n
+	end
+	a.most = label(a, 13, C.text)
+	a.most:SetPoint("TOPLEFT", a, "TOPLEFT", PAD, -72)
+	a.most:SetWidth(WIDTH - PAD * 2)
+	a.most:SetWordWrap(false)
+	a.none = label(a, 14, C.muted)
+	a.none:SetPoint("TOPLEFT", a, "TOPLEFT", PAD, -TRIP_TOP - 16)
+	a.none:SetText("No trips yet. Your first ride shows up here.")
+	rule(a, -TRIP_TOP + 1)
+	a.rows = {}
+	for i = 1, TRIP_ROWS do
+		local r = CreateFrame("Frame", nil, a)
+		r:SetPoint("TOPLEFT", a, "TOPLEFT", 0, -TRIP_TOP - (i - 1) * ROW_H)
+		r:SetSize(WIDTH - 2, ROW_H)
+		rule(r, -ROW_H + 1)
+		r.place = label(r, 15, C.text)
+		r.place:SetPoint("TOPLEFT", r, "TOPLEFT", PAD, -5)
+		r.place:SetWidth(210)
+		r.place:SetWordWrap(false)
+		r.sub = label(r, 13, C.muted)
+		r.sub:SetPoint("TOPLEFT", r, "TOPLEFT", PAD, -23)
+		r.sub:SetWidth(WIDTH - PAD * 2)
+		r.sub:SetWordWrap(false)
+		r.price = label(r, 15, C.text, nil, "RIGHT")
+		r.price:SetPoint("TOPRIGHT", r, "TOPRIGHT", -PAD, -5)
+		a.rows[i] = r
+	end
+	a.thumb = fill(a, C.edge, "OVERLAY")
+	a.thumb:SetWidth(3)
+	f.trips = a
+end
+
+-- the rides that are kept, the newest first (one that ended unpaid is no trip): what each row says
+local function day(at)
+	at = Kit.N(at)
+	if not at or at <= 0 then return nil end
+	local short = W.Locale and W.Locale.ShortDate and W.Locale.ShortDate(at)
+	return short or (date("%d %b", at):gsub("^0", ""))
+end
+local function readTrips()
+	local list, rides = {}, type(W.db) == "table" and type(W.db.rides) == "table" and W.db.rides or {}
+	for i = #rides, 1, -1 do
+		local t = rides[i]
+		if type(t) == "table" and not t.unpaid then
+			local who, dest, when = Kit.S(t.driver), Kit.S(t.dest), day(t.at)
+			list[#list + 1] = { title = dest and (W.PlaceLabel(dest) or dest) or "Somewhere",
+				sub = "with " .. (who and W.ShowName(who, "driver") or "a driver") .. (when and " · " .. when or ""),
+				price = t.guild and "On the house" or t.gift and "Gift" or W.MoneyShown(Kit.N(t.price) or 0) }
+		end
+	end
+	return list
+end
+
+local trips = {} -- list: the rows' words; count, at: when it was read
+local function drawTrips()
+	local a = f.trips
+	local kept = type(W.db) == "table" and type(W.db.rides) == "table" and #W.db.rides or 0
+	if trips.count ~= kept or not trips.at or GetTime() - trips.at >= 5 then
+		trips.list, trips.stats, trips.count, trips.at = readTrips(), W.Stats(), kept, GetTime()
+	end
+	local list, s = trips.list, trips.stats
+	local saved = math.floor((Kit.N(s.saved) or 0) / 60 + 0.5)
+	say(a.sums[1], tostring(Kit.N(s.rides) or 0))
+	say(a.sums[2], saved >= 60 and math.floor(saved / 60) .. "h " .. saved % 60 .. "m" or saved .. "m")
+	say(a.sums[3], W.MoneyShown(Kit.N(s.spent) or 0))
+	local most, times = Kit.S(s.favouriteDriver), Kit.N(s.favouriteCount) or 0
+	say(a.most, most and times >= 2 and "You ride most with " .. W.ShowName(most, "driver") .. " (" .. times .. " rides)" or "")
+	shown(a.none, #list == 0)
+	local room = math.max(1, math.min(TRIP_ROWS, math.floor((f:GetHeight() - 39 - 32 - TRIP_TOP) / ROW_H)))
+	state.tripOffset = math.max(0, math.min(state.tripOffset or 0, #list - room))
+	for i, r in ipairs(a.rows) do
+		local t = i <= room and list[i + state.tripOffset] or nil
+		shown(r, t ~= nil)
+		if t then
+			say(r.place, t.title)
+			say(r.sub, t.sub)
+			say(r.price, t.price)
+		end
+	end
+	shown(a.thumb, #list > room)
+	if #list > room then
+		local track = room * ROW_H
+		local h = math.max(24, track * room / #list)
+		a.thumb:SetHeight(h)
+		a.thumb:ClearAllPoints()
+		a.thumb:SetPoint("TOPRIGHT", a, "TOPRIGHT", -1, -TRIP_TOP - (track - h) * state.tripOffset / (#list - room))
+	end
+end
+
+---------------------------------------------------------------------------
+-- The settings, in the same place: only what changes a ride. All of them are Wuber's own saved ones
+---------------------------------------------------------------------------
+
+local SET_H = 46
+
+local function plain(key) -- on until the player turns it off
+	return function() return W.db[key] ~= false end, function(on)
+		W.db[key] = on
+		W.Fire("SETTINGS", key)
+	end
+end
+local SETS = {
+	{ "Sounds", "Chimes and the summon alert", plain("sound") },
+	{ "Join my driver's group", "Accepts your booked driver's invite", plain("autoAccept") },
+	{ "Leave the group after I pay", "A few seconds after your payment", plain("autoLeave") },
+	{ "Thank my driver", "A short whisper after you pay", function()
+		return W.db.thankWhisper ~= false and W.db.thankText ~= ""
+	end, function(on)
+		W.db.thankWhisper = on
+		if on and W.db.thankText == "" then W.db.thankText = "Thank you, {driver}! o/" end
+		W.Fire("SETTINGS", "thankWhisper")
+	end },
+	{ "Ask my guild and group", "Hidden messages that find drivers", plain("groupShare") },
+	{ "Minimap button", "/guber opens this window too", function() return not W.db.minimapHidden end, function(on)
+		W.db.minimapHidden = not on
+		W.Fire("SETTINGS", "minimapHidden")
+	end },
+}
+
+local function buildSettings(p)
+	local a = CreateFrame("Frame", nil, p)
+	a:SetPoint("TOPLEFT", p, "TOPLEFT", 1, 0)
+	a:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -1, 32)
+	a:Hide()
+	a.rows = {}
+	for i = 1, #SETS + 1 do -- (the last one: the drivers the player blocked, while there are any)
+		local it = SETS[i]
+		local r = CreateFrame("Button", nil, a)
+		r:RegisterForClicks("LeftButtonUp")
+		r:SetPoint("TOPLEFT", a, "TOPLEFT", 0, -(i - 1) * SET_H)
+		r:SetSize(WIDTH - 2, SET_H)
+		r.bg = fill(r, C.header, "BACKGROUND")
+		r.bg:SetAllPoints(r)
+		r.bg:Hide()
+		rule(r, -SET_H + 1)
+		r.name = label(r, 15, C.text)
+		r.name:SetPoint("TOPLEFT", r, "TOPLEFT", PAD, -7)
+		r.name:SetWidth(WIDTH - PAD * 2 - 70)
+		r.name:SetWordWrap(false)
+		r.help = label(r, 13, C.muted)
+		r.help:SetPoint("TOPLEFT", r, "TOPLEFT", PAD, -25)
+		r.help:SetWidth(WIDTH - PAD * 2 - 60)
+		r.help:SetWordWrap(false)
+		r:SetScript("OnEnter", function(self) self.bg:Show() end)
+		r:SetScript("OnLeave", function(self) self.bg:Hide() end)
+		if it then
+			r.name:SetText(it[1])
+			r.help:SetText(it[2])
+			local s = CreateFrame("Frame", nil, r)
+			s:SetSize(40, 20)
+			s:SetPoint("RIGHT", r, "RIGHT", -PAD, 0)
+			box(s, C.field, C.edge)
+			s.knob = fill(s, C.dim, "ARTWORK")
+			s.knob:SetSize(16, 14)
+			r.switch = s
+			r:SetScript("OnClick", function()
+				it[4](not it[3]())
+				redraw()
+			end)
+		else
+			r.name:SetText("Blocked drivers")
+			r.undo = label(r, 14, C.gold, nil, "RIGHT")
+			r.undo:SetPoint("RIGHT", r, "RIGHT", -PAD, 0)
+			r.undo:SetText("Unblock all")
+			r:SetScript("OnClick", function()
+				W.ShowAllDrivers()
+				f.stale = true
+				redraw()
+			end)
+		end
+		a.rows[i] = r
+	end
+	a.about = label(a, 12, C.dim, nil, "CENTER")
+	a.about:SetPoint("BOTTOMLEFT", a, "BOTTOMLEFT", PAD, 8)
+	a.about:SetWidth(WIDTH - 2 - PAD * 2)
+	f.settings = a
+end
+
+local function drawSettings()
+	local a = f.settings
+	for i, it in ipairs(SETS) do
+		local s, on = a.rows[i].switch, it[3]() and true or false
+		if s.on ~= on then
+			s.on = on
+			local bg, knob = on and C.gold or C.field, on and C.panel or C.dim
+			s.bg:SetColorTexture(bg[1], bg[2], bg[3], 1)
+			s.knob:SetColorTexture(knob[1], knob[2], knob[3], 1)
+			s.knob:ClearAllPoints()
+			s.knob:SetPoint(on and "RIGHT" or "LEFT", s, on and "RIGHT" or "LEFT", on and -3 or 3, 0)
+		end
+	end
+	local r, n = a.rows[#SETS + 1], 0
+	for _ in pairs(type(W.db.hidden) == "table" and W.db.hidden or {}) do n = n + 1 end
+	shown(r, n > 0 and type(W.ShowAllDrivers) == "function")
+	say(r.help, n == 1 and "1 driver is hidden from your list" or n .. " drivers are hidden from your list")
+	say(a.about, "Guber " .. VERSION .. " · built on Wuber " .. tostring(W.VERSION or "") .. " by Anita Lift")
+end
+
+-- "ride" (the drivers), "trips" or "settings": what the window shows
+local function view(name)
+	if state.view == name then return end
+	state.view, state.tripOffset, trips.at = name, 0, nil
+	f.search:ClearFocus()
+	shown(f.trips, name == "trips")
+	shown(f.settings, name == "settings")
+	shown(f.top, name == "ride")
+	shown(f.low, name == "ride")
+	for _, b in ipairs(f.links) do tint(b.label, b.view == name and C.gold or C.muted) end
+end
+
+---------------------------------------------------------------------------
+-- The window
+---------------------------------------------------------------------------
+
+-- Beside an installed Wuber its own hidden buttons are used, and those don't know that the open map lies over this window.
+local function underMap(b)
+	local m = not ALONE and WorldMapFrame
+	if type(m) ~= "table" or not m:IsVisible() then return false end
+	local ms, bs = Kit.StrataRank(m:GetFrameStrata()), Kit.StrataRank(b:GetFrameStrata())
+	if ms < bs or ms == bs and m:GetFrameLevel() < b:GetFrameLevel() then return false end
+	local k, s = m:GetEffectiveScale(), b:GetEffectiveScale()
+	local ml, mb, l, bo = m:GetLeft(), m:GetBottom(), b:GetLeft(), b:GetBottom()
+	if not (ml and mb and l and bo) then return false end
+	return ml * k < (l + b:GetWidth()) * s and (ml + m:GetWidth()) * k > l * s and mb * k < (bo + b:GetHeight()) * s and (mb + m:GetHeight()) * k > bo * s
+end
+
+local function draw()
+	if not (f and f:IsShown()) then return end
+	f.dirty, f.waited = false, 0
+	local rv = UI.Ride()
+	rv = rv and Kit.rideActive(rv) and rv or nil
+	state.riding = rv ~= nil
+	-- a ride that begins or goes on is never missed over the other pages
+	local mark = rv and rv.id .. "/" .. tostring(rv.state) .. (rv.portalUp and "/up" or "") or nil
+	local ended = not mark and state.mark and UI.Ride()
+	if mark and mark ~= state.mark or ended and ended.state ~= "done" then view("ride") end
+	state.mark = mark
+	if rv then
+		mine[rv.id] = true
+		state.key, state.hand = rv.driverKey, false
+	end
+	if state.view ~= "ride" then
+		if state.view == "trips" then drawTrips() else drawSettings() end
+		UI.Slot("request", f.ask, nil, rv and "active" or "gone")
+		UI.Slot("cancel", f.cancel, nil)
+		return
+	end
+	local rows, open, all = drivers()
+	local note = lastRide() -- (first: it lets go of a driver who said no)
+	if not rv then autoPick(rows) end
+	drawList(rows, open, all, note)
+	for _, s in ipairs(f.panel.steps) do
+		shown(s.bar, state.riding)
+		shown(s.name, state.riding)
+	end
+	local can = rv ~= nil and Kit.cancellable(rv) and true or false
+	shown(f.cancel, can)
+	if rv then drawRide(rv) else drawPick(all) end
+	UI.Slot("cancel", f.cancel, can and not underMap(f.cancel) and {} or nil)
+	if underMap(f.ask) then UI.Slot("request", f.ask, nil, "gone") end
+	pcall(UI.SyncSecure) -- (the hidden buttons go away while the map lies over them, and come back after it)
+end
+
+function redraw()
+	local ok, err = pcall(draw)
+	if not ok and Board.error ~= err then
+		Board.error = err
+		print("|cffffd100Guber:|r something went wrong. " .. tostring(err))
+	end
+end
+Board.Redraw = redraw
+
+local function savePlace()
+	local left, top = f:GetLeft(), f:GetTop()
+	if left and top then GuberDB.place = { "TOPLEFT", "BOTTOMLEFT", left, top } end
+end
+
+local function build()
+	f = CreateFrame("Frame", "GuberFrame", UIParent)
+	f:Hide()
+	f:SetSize(WIDTH, HEIGHT)
+	f:SetFrameStrata("HIGH")
+	f:SetToplevel(true)
+	f:EnableMouse(true)
+	f:SetMovable(true)
+	f:SetClampedToScreen(true)
+	box(f, C.panel, C.border)
+	local at = GuberDB.place
+	if type(at) == "table" and type(at[1]) == "string" and type(at[3]) == "number" and type(at[4]) == "number" then
+		f:SetPoint(at[1], UIParent, at[2] or at[1], at[3], at[4])
+	else
+		f:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+	end
+
+	local head = CreateFrame("Frame", nil, f)
+	head:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
+	head:SetSize(WIDTH - 2, 38)
+	box(head, C.header)
+	head:EnableMouse(true)
+	head:RegisterForDrag("LeftButton")
+	head:SetScript("OnDragStart", function()
+		if Secure.hideOverlays then pcall(Secure.hideOverlays) end
+		f:StartMoving()
+	end)
+	head:SetScript("OnDragStop", function()
+		f:StopMovingOrSizing()
+		savePlace()
+		pcall(UI.SyncSecure)
+	end)
+	local title = label(head, 17, C.gold, TITLE_FONT)
+	title:SetPoint("LEFT", head, "LEFT", PAD, 0)
+	title:SetText("Guber")
+	local close = button(head, "bare", "X", 15, function() f:Hide() end)
+	close:SetSize(34, 36)
+	close:SetPoint("RIGHT", head, "RIGHT", -2, 0)
+	local p = CreateFrame("Frame", nil, f)
+	p:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -39)
+	p:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+	-- (everything under the town buttons: it moves down as they fill more rows)
+	f.low = CreateFrame("Frame", nil, p)
+	f.low:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
+	f.low:SetSize(WIDTH, 10)
+	f.chipRows = 1
+	f.top = CreateFrame("Frame", nil, p)
+	f.top:SetAllPoints(p)
+	buildTop(f.top)
+	buildList(f.low)
+	buildPanel(p)
+	buildTrips(p)
+	buildSettings(p)
+	f.view = view
+	view("ride")
+
+	f.waited = 0
+	f:SetScript("OnUpdate", function(self, dt)
+		self.waited = self.waited + dt
+		if self.waited >= (self.dirty and 0.5 or 1) then redraw() end
+	end)
+	f:SetScript("OnShow", function()
+		f.opening, f.stale = true, true
+		view("ride")
+		redraw()
+	end)
+	f:SetScript("OnHide", function()
+		f.search:ClearFocus()
+	end)
+	UISpecialFrames[#UISpecialFrames + 1] = "GuberFrame" -- (Escape closes it)
+end
+
+function Board.Show()
+	local lost = missing()
+	if lost then
+		return print("|cffffd100Guber:|r this version of Wuber has changed (" .. lost .. "). Turn Wuber off in the AddOns list and Guber will use its own copy.")
+	end
+	if not f then build() end
+	if f:IsShown() then view("ride") end
+	if not ALONE and UI.IsShown and UI.IsShown() then UI.Toggle(false) end
+	f:Show()
+end
+function Board.Hide() if f then f:Hide() end end
+function Board.IsShown() return f ~= nil and f:IsShown() end
+-- something changed: drawn again within half a second (now: in a tenth of one)
+function Board.Soon(now)
+	if not f then return end
+	f.dirty = true
+	if now then f.waited = math.max(f.waited, 0.4) end
+end
+function Board.Trips()
+	Board.Show()
+	if not f then return end
+	view("trips")
+	redraw()
+end
+function Board.Search(words)
+	Board.Show()
+	if not f then return end
+	f.search:SetText(words or "")
+	search(words or "")
+end
+function Board.Pick(key)
+	Board.Search("")
+	if not f or state.riding or not UI.Driver(key) then return end
+	state.key, state.hand = key, true
+	redraw()
+end
+
+function Board.Settings()
+	Board.Show()
+	if not f then return false end
+	view("settings")
+	redraw()
+	return true
+end
+
+function Board.Toggle()
+	if f and f:IsShown() then f:Hide() else Board.Show() end
+end
+
+-- Beside an installed Wuber: it opens its own window by itself when you arrive with something to pay. For a ride booked here,
+-- this one opens instead. (Alone there is no other window: UI/Shell.lua leads everything here.)
+local function holdWuber()
+	local theirs = UI.Toggle
+	UI.Toggle = function(show, from, ...)
+		if show == true and from == nil then
+			local rv = UI.Ride()
+			if rv and mine[rv.id] and (rv.state == "arrived" or rv.state == "paying") then return Board.Show() end
+		end
+		return theirs(show, from, ...)
+	end
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_LOGOUT")
+events:SetScript("OnEvent", function(_, event)
+	if type(GuberDB) ~= "table" then GuberDB = {} end
+	if event == "PLAYER_LOGOUT" then
+		-- Until Guber has run without Wuber once, it takes Wuber's settings, favourites and trips along
+		if not ALONE and not GuberDB.alone and type(WuberDB) == "table" then GuberData = WuberDB end
+		return
+	end
+	if ALONE then GuberDB.alone = true end
+	if missing() then return end -- (said when the player opens the window)
+	if not ALONE then holdWuber() end
+	local function soon() if f then f.dirty, f.stale = true, true end end
+	for _, name in ipairs({ "DRIVERS", "SETTINGS", "NETWORK" }) do W.Listen(name, soon) end
+	W.Listen("RIDE", redraw)
+	if not GuberDB.greeted then
+		GuberDB.greeted = true
+		print("|cffffd100Guber|r is ready. Type /guber to open it.")
+	end
+end)
+
+SLASH_GUBER1 = "/summons"
+SLASH_GUBER2 = "/guber"
+SlashCmdList["GUBER"] = function(msg)
+	msg = type(msg) == "string" and msg:gsub("^%s+", ""):gsub("%s+$", "") or ""
+	local word = msg:lower()
+	if msg == "" then return Board.Toggle() end
+	if word == "settings" or word == "options" then return Board.Settings() end
+	if word == "trips" then return Board.Trips() end
+	Board.Search(msg) -- (a town or a driver)
+end
+BINDING_HEADER_GUBER = "Guber"
+BINDING_NAME_GUBER_TOGGLE = "Open or close Guber"
