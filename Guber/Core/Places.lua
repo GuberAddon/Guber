@@ -938,6 +938,7 @@ local function distance(a, b, limit)
 	end
 	return prev[lb]
 end
+W.EditDistance = distance
 
 -- Typos a name of this length may carry: none below six letters, one up to seven, two from eight.
 function W.TyposAllowed(n)

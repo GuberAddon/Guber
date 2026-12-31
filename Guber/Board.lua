@@ -8,7 +8,7 @@
 local _, own = ...
 local W = Wuber -- Guber's own copy of Wuber's network, or the installed Wuber when that is on (Boot.lua)
 local ALONE = W ~= nil and W == own
-local VERSION = "1.8.5"
+local VERSION = "1.8.9"
 local Board = {}
 Guber = Board
 
@@ -148,6 +148,39 @@ local function priceOf(d) return onTheHouse(d) and "Free" or W.MoneyShown(d.pric
 
 local STATE = { open = 1, busy = 2, paused = 3 }
 
+-- The zones a place lies in, from Wuber's own place list. A dungeon inside a city is in the city's zone too.
+-- NEAR: what that list leaves out. Farholde Keep has no zone there, and Blackrock Mountain has a door to each of two zones.
+local NEAR = { ["Farholde Keep"] = "The Riverglades", ["Blackrock Mountain"] = "Searing Gorge" }
+local zonesOf -- [place name] = { zone name, ... }
+local function readZones()
+	zonesOf = {}
+	local parent, list = {}, type(W.PLACES) == "table" and W.PLACES or {}
+	for _, p in ipairs(list) do parent[p.name] = p.zone end
+	for _, p in ipairs(list) do
+		local z = {}
+		for _, zone in ipairs({ p.zone or false, p.also or false, NEAR[p.name] or false, p.zone and parent[p.zone] or false }) do
+			if zone then z[#z + 1] = zone end
+		end
+		zonesOf[p.name] = z
+	end
+end
+local function zones(dest)
+	if not zonesOf then readZones() end
+	local p = type(W.PlaceNamed) == "function" and W.PlaceNamed(dest) or nil
+	return zonesOf[type(p) == "table" and p.name or dest] or {}
+end
+local function inZone(dest, zone)
+	for _, z in ipairs(zones(dest)) do if z == zone then return true end end
+	return false
+end
+-- a zone's name as it is searched: small letters, no apostrophes, no "the"
+local function plain(s) return (s:lower():gsub("'", ""):gsub("^the ", "")) end
+local function zoneWords(dest)
+	local s = ""
+	for _, z in ipairs(zones(dest)) do s = s .. " " .. plain(z) .. " " .. plain(W.PlaceLabel(z) or z) end
+	return s
+end
+
 -- Every driver Wuber lists, as one small table each that is kept and filled again: making new ones at every redraw was
 -- nearly all this window cost. "rows" are Wuber's own (only read here), without the full view it makes for its own pages.
 local pool, round, all = {}, 0, {}
@@ -170,6 +203,10 @@ local function gather()
 				d.short = W.ShowName(name, "driver")
 				d.place = W.PlaceLabel(dest) or dest
 				d.words = (d.place .. "\n" .. dest .. "\n" .. name):lower()
+				d.zones = zoneWords(dest)
+				local zone = zones(dest)[1]
+				zone = zone and (W.PlaceLabel(zone) or zone) or ""
+				d.zone = not d.place:find(zone, 1, true) and zone or "" -- (not said twice: "Excavation Site: Wetlands")
 			end
 			if d.price ~= price or d.free ~= free then
 				d.price, d.free, d.cost = price, free, free and 0 or price
@@ -213,11 +250,67 @@ end
 local rows, open, query, order, gatheredAt = {}, 0, nil, nil, 0
 local named = {} -- the towns that the typed words may mean ("og", "rachet"), where the words themselves are on no row
 
--- Reads the typed words as a town. Wuber's network asks after the drivers of the one town that is looked at (UI.RiderPlaces).
+-- Words that match nothing at all: the nearest name is shown as a question, and nobody is picked for the player.
+local guess = {} -- place = its name, or key = a driver's; name = what is asked
+local function wipeGuess() guess.place, guess.key, guess.name = nil, nil, nil end
+-- How far q is from a name, nil: too far. One letter off for four or five letters, two for six or seven, three from eight on; more than
+-- one only when the first letter is right. half: the name's beginning counts too, for a name that is still being typed.
+local function off(q, name, half)
+	local most = #q < 6 and 1 or #q < 8 and 2 or 3
+	local n = W.EditDistance(q, name, most)
+	if n <= most and (n < 2 or q:byte() == name:byte()) then return n end
+	if not half then return nil end
+	local first = name:match("^%S+")
+	n = most > 1 and #first > 5 and #first < #name and W.EditDistance(q, first, most - 1) or most -- (one letter less: "summon" is not the Summit of Eternity)
+	if n < most and (n < 2 or q:byte() == first:byte()) then return n + 0.5 end
+	if #name > #q then
+		n = W.EditDistance(q, name:sub(1, #q), 1)
+		if n == 0 or n == 1 and #q > 4 then return n + 0.5 end
+	end
+	return nil
+end
+local function makeGuess(q)
+	if #q < 4 or type(W.EditDistance) ~= "function" then return end
+	q = plain(q)
+	local least, place
+	for _, p in ipairs(type(W.PLACES) == "table" and W.PLACES or {}) do
+		local n = off(q, plain(p.name), true)
+		for _, other in ipairs(p.names or {}) do
+			local m = #other > 4 and off(q, other) or nil
+			if m and (not n or m < n) then n = m end
+		end
+		if n and (not least or n < least) then least, place = n, p end
+	end
+	for _, d in ipairs(all) do
+		local name = d.name:lower()
+		local n, m = off(q, name), off(q, name:match("^[^%s%-]+") or name)
+		if m and (not n or m < n) then n = m end
+		if n and (not least or n < least) then least, place, guess.key, guess.name = n, nil, d.key, d.short end
+	end
+	if place then
+		guess.key, guess.name = nil, nil
+		-- (the other faction's town: nothing is guessed instead of it)
+		if type(W.PlaceForMe) ~= "function" or W.PlaceForMe(place) then guess.place, guess.name = place.name, W.PlaceLabel(place.name) or place.name end
+	end
+end
+
+-- A zone is asked for by its busiest place: the question holds one place only, and few drivers name the zone itself.
+local function busiest(zone)
+	local count, best = {}, nil
+	for _, d in ipairs(all) do
+		if d.state == "open" and (d.dest == zone or inZone(d.dest, zone)) then count[d.dest] = (count[d.dest] or 0) + 1 end
+	end
+	for dest, n in pairs(count) do
+		if not best or n > count[best] or n == count[best] and dest < best then best = dest end
+	end
+	return best or zone
+end
+-- Reads the typed words as a town or a zone. Wuber's network asks after the drivers of the one town that is looked at (UI.RiderPlaces).
 local function readTown(q)
+	wipeGuess()
 	local place, choices
 	if q ~= "" then place, choices = W.PlaceFromWords(q, true) end
-	if ALONE then Kit.ui.wherePlace = type(place) == "table" and Kit.S(place.name) or nil end
+	if ALONE then Kit.ui.wherePlace = type(place) == "table" and (place.kind == "zone" and busiest(place.name) or Kit.S(place.name)) or nil end
 	for i = #named, 1, -1 do named[i] = nil end
 	if q == "" then return end
 	if #q > 3 then -- (a short name may be a part of anything: it always counts. A longer one only when no row has the words)
@@ -226,10 +319,20 @@ local function readTown(q)
 	for _, p in ipairs(type(place) == "table" and { place } or type(choices) == "table" and choices or {}) do
 		if type(p) == "table" and Kit.S(p.name) then named[#named + 1] = p.name end
 	end
+	if #named > 0 then return end
+	for _, d in ipairs(all) do if d.zones:find(" " .. plain(q), 1, true) then return end end
+	makeGuess(q)
+	if not guess.place then return end
+	named[1] = guess.place
+	if ALONE then
+		Kit.ui.wherePlace = guess.place
+		for _, p in ipairs(W.PLACES) do if p.name == guess.place and p.kind == "zone" then Kit.ui.wherePlace = busiest(p.name) end end
+	end
 end
 local function fits(d, q)
-	if q == "" or d.words:find(q, 1, true) then return true end
-	for _, name in ipairs(named) do if W.GoesTo(d.dest, name) then return true end end
+	if q == "" or d.words:find(q, 1, true) or d.key == guess.key then return true end
+	if #q > 2 and d.zones:find(" " .. plain(q), 1, true) then return true end -- (the start of a word: "tan" is Tanaris, "ana" is not)
+	for _, name in ipairs(named) do if W.GoesTo(d.dest, name) or inZone(d.dest, name) then return true end end
 	return false
 end
 
@@ -282,7 +385,24 @@ local function alertPlace()
 	if state.query:gsub("%s", "") == "" then return W.WATCH_ANY end
 	local place, choices = W.PlaceFromWords(state.query, true)
 	place = place or (type(choices) == "table" and choices[1]) or nil
-	return type(place) == "table" and type(place.name) == "string" and place.name or nil
+	return type(place) == "table" and type(place.name) == "string" and place.name or guess.place
+end
+-- On or off. A zone's alert is one for the zone itself and one for each place in it that this character can use.
+local function toggleAlert(place)
+	local on = not W.IsWatched(place)
+	W.ToggleWatch(place)
+	if place == W.WATCH_ANY then return end
+	for _, p in ipairs(type(W.PLACES) == "table" and W.PLACES or {}) do
+		if p.name == place and p.kind ~= "zone" then return end
+	end
+	for _, p in ipairs(type(W.PLACES) == "table" and W.PLACES or {}) do
+		if inZone(p.name, place) and (type(W.PlaceForMe) ~= "function" or W.PlaceForMe(p)) and W.IsWatched(p.name) ~= on then W.ToggleWatch(p.name) end
+	end
+end
+
+local function sayAlert(b, place)
+	shown(b, place ~= nil)
+	if place then say(b.label, W.IsWatched(place) and "Alert on. Click to turn off" or "Tell me when one opens") end
 end
 
 ---------------------------------------------------------------------------
@@ -315,7 +435,7 @@ local function buildTop(p)
 	e:SetMaxLetters(40)
 	e.hint = label(e, 14, C.dim)
 	e.hint:SetPoint("LEFT", e, "LEFT", 10, 0)
-	e.hint:SetText("Where to? Town or driver name")
+	e.hint:SetText("Where to? Town, zone or driver")
 	e:SetScript("OnTextChanged", function(self)
 		local text = self:GetText() or ""
 		shown(self.hint, text == "")
@@ -382,12 +502,16 @@ local function buildList(p)
 		r.place:SetPoint("TOPLEFT", r, "TOPLEFT", PAD, -5)
 		r.place:SetWidth(200)
 		r.place:SetWordWrap(false)
+		r.zone = label(r, 12, C.muted)
+		r.zone:SetWordWrap(false)
 		r.name = label(r, 13, C.driver)
 		r.name:SetPoint("TOPLEFT", r, "TOPLEFT", PAD, -23)
 		r.name:SetWidth(200)
 		r.name:SetWordWrap(false)
 		r.price = label(r, 15, C.text, nil, "RIGHT")
 		r.price:SetPoint("TOPRIGHT", r, "TOPRIGHT", -PAD, -5)
+		r.zone:SetPoint("BOTTOMLEFT", r.place, "BOTTOMRIGHT", 6, 1)
+		r.zone:SetPoint("RIGHT", r.price, "LEFT", -8, 0) -- (a name too long for the row ends in dots)
 		r.away = label(r, 13, C.muted, nil, "RIGHT")
 		r.away:SetPoint("TOPRIGHT", r, "TOPRIGHT", -PAD, -23)
 		r:SetScript("OnEnter", function(self)
@@ -420,7 +544,7 @@ local function buildList(p)
 	none.help:SetWidth(WIDTH - 56)
 	none.alert = button(none, "plain", "", 15, function()
 		local place = alertPlace()
-		if place then W.ToggleWatch(place) end
+		if place then toggleAlert(place) end
 		redraw()
 	end)
 	none.alert:SetSize(WIDTH - 56, 38)
@@ -449,7 +573,7 @@ end
 local function autoPick(rows)
 	if state.hand then return end
 	local best, town
-	if state.query:gsub("%s", "") ~= "" then
+	if state.query:gsub("%s", "") ~= "" and not guess.name then -- (a guess is the player's to confirm)
 		for _, d in ipairs(rows) do
 			if d.state == "open" then
 				if town and town ~= d.place then best = nil break end
@@ -460,6 +584,7 @@ local function autoPick(rows)
 			end
 		end
 	end
+	if best and not state.key and f.alert:IsVisible() and f.alert:IsMouseOver() then return end -- (Summon would come where they click for an alert)
 	if state.key and best and f.ask:IsShown() and f.ask:IsMouseOver() then -- (about to click: nobody is swapped under the mouse)
 		for _, d in ipairs(rows) do if d.key == state.key and d.state == "open" then return end end
 	end
@@ -519,7 +644,7 @@ local function drawList(rows, open, all, note)
 	local any = #rows > 0
 	local c = note and C.gold or C.muted
 	tint(f.count, c)
-	say(f.count, note or any and (open == 1 and "1 driver ready" or open .. " drivers ready") or "")
+	say(f.count, note or any and guess.name and "Did you mean " .. guess.name .. "?" or any and (open == 1 and "1 driver ready" or open .. " drivers ready") or "")
 	say(f.sort.label, state.sort == "price" and "Sorted by price" or "Sorted by place")
 	shown(f.sort, any)
 	shown(f.list, any)
@@ -528,11 +653,10 @@ local function drawList(rows, open, all, note)
 	if not any then
 		local none, typed = f.none, state.query:gsub("%s", "") ~= ""
 		local place = alertPlace()
-		say(none.title, typed and "Nobody is driving there now" or "No drivers found yet")
+		say(none.title, typed and guess.name and "Nobody is driving to " .. guess.name or typed and "Nobody is driving there now" or "No drivers found yet")
 		say(none.help, place and "Set an alert and you can close this window. It lasts 24 hours."
-			or typed and "No town or driver by that name." or "Still looking.")
-		shown(none.alert, place ~= nil)
-		if place then say(none.alert.label, W.IsWatched(place) and "Alert on. Click to turn off" or "Tell me when one opens") end
+			or typed and "No town, zone or driver by that name." or "Still looking.")
+		sayAlert(none.alert, place)
 		return
 	end
 	state.offset = math.max(0, math.min(state.offset, #rows - ROWS))
@@ -545,6 +669,10 @@ local function drawList(rows, open, all, note)
 		shown(r.bar, r.chosen)
 		if d then
 			say(r.place, d.place)
+			r.place:SetWidth(200)
+			r.place:SetWidth(math.min(200, math.ceil(r.place:GetStringWidth()) + 1))
+			say(r.zone, d.zone)
+			r.zone:SetAlpha(d.state == "open" and 1 or 0.6)
 			say(r.name, d.short)
 			say(r.price, d.fare)
 			say(r.away, d.state == "busy" and "Busy" or d.state == "paused" and "Paused" or "")
@@ -599,6 +727,17 @@ local function buildPanel(p)
 	f.leave:SetPoint("BOTTOMLEFT", a, "BOTTOMLEFT", PAD, 8)
 	f.leave:Hide()
 	f.leave:SetScript("OnShow", function(self) self.came = GetTime() end)
+	-- drivers are listed, but none is ready
+	f.alert = button(a, "plain", "", 15, function(self)
+		if GetTime() - (self.came or 0) < 0.5 then return end -- (a click meant for Summon, which was here a moment ago)
+		local place = alertPlace()
+		if place then toggleAlert(place) end
+		redraw()
+	end)
+	f.alert:SetSize(WIDTH - PAD * 2 - 2, 42)
+	f.alert:SetPoint("BOTTOMLEFT", a, "BOTTOMLEFT", PAD, 8)
+	f.alert:Hide()
+	f.alert:SetScript("OnShow", function(self) self.came = GetTime() end)
 	-- (up in the corner, never where Summon was: a double click must not ask and cancel)
 	f.cancel = button(a, "plain", "Cancel", 13)
 	f.cancel:SetSize(70, 26)
@@ -633,9 +772,22 @@ local function buildPanel(p)
 	end
 end
 
-local function drawPick(all)
+local function drawPick(all, waiting) -- waiting: drivers are listed, and none of them is ready
 	local a = f.panel
 	local d = state.key and UI.Driver(state.key) or nil
+	local place = waiting and alertPlace() or nil
+	sayAlert(f.alert, place)
+	if waiting then
+		say(a.title, "Nobody is ready now")
+		say(a.help, "The drivers above are busy or paused.")
+		tint(a.small, C.muted)
+		say(a.small, place and "Set an alert and you can close this window." or "Type a town to set an alert.")
+		say(a.price, "")
+		shown(f.leave, false)
+		shown(f.ask, false)
+		UI.Slot("request", f.ask, nil, "gone")
+		return
+	end
 	if not d then
 		local lost = state.key ~= nil
 		say(a.title, lost and "They went offline" or "Pick a driver")
@@ -725,6 +877,7 @@ local function drawRide(rv)
 	end
 	shown(f.leave, false)
 	shown(f.ask, false)
+	shown(f.alert, false)
 	UI.Slot("request", f.ask, nil, "active")
 end
 
@@ -1018,7 +1171,7 @@ local function draw()
 	end
 	local can = rv ~= nil and Kit.cancellable(rv) and true or false
 	shown(f.cancel, can)
-	if rv then drawRide(rv) else drawPick(all) end
+	if rv then drawRide(rv) else drawPick(all, #rows > 0 and open == 0) end
 	UI.Slot("cancel", f.cancel, can and not underMap(f.cancel) and {} or nil)
 	if underMap(f.ask) then UI.Slot("request", f.ask, nil, "gone") end
 	pcall(UI.SyncSecure) -- (the hidden buttons go away while the map lies over them, and come back after it)

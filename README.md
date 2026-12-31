@@ -9,11 +9,13 @@ Guber is a fork of [Wuber](https://github.com/WuberAddon/wuber) by Anita Lift. I
 ## What it does
 
 - Shows who is open now, where they can take you and what they charge
-- Finds a town or a driver by name, and sorts by price or place
+- Finds a town, a zone or a driver by name, and sorts by price or place. A zone shows every town and dungeon in it: Tanaris finds Gadgetzan and Zul'Farrak too
+- Forgives typos: "tuneris" asks "Did you mean Tanaris?"
+- Shows the zone next to each place
 - Lists drivers in a fair order: the lowest price first, and nobody is favoured for their name. At the same price, drivers it hears from directly come first, and the rest is random
 - Books in one click, with the price on the button
 - Tells you each step: join the group, wait, accept the summon, pay
-- Can alert you when a driver opens for a town you want
+- Can alert you when a driver opens for a town or zone you want, also when the drivers listed are all busy or paused
 - Keeps a list of your trips, the time you saved and what you spent
 
 You pay your driver yourself, in the normal trade window.
