@@ -11,6 +11,22 @@ Changed on 2026-12-30:
 - 1.3.0: Eats and Stowaways are switched off in the code; Wrapped, the week, the ride streak and the rider level are no longer shown.
 - 1.3.1: the driver's streak line is no longer shown.
 - 1.3.2: Guber's own look is put on once, over a theme picked earlier; the Food link is gone.
+- 1.8.22: a city lists every Mage, those who offer it first, and the whisper always says where to. More ways to offer portals are read.
+- 1.8.21: Portals has a button for each city but the one you are in, and no "Anywhere": a click on the same city again shows all.
+- 1.8.20: the whisper to a Mage is shorter, and names the city that is picked at the top.
+- 1.8.19: the Mages have a tab of their own, Portals, between Ride and Trips.
+- 1.8.18: Mages who sell portals in the Trade or Services channel or with a /yell are listed with their cities and price.
+- 1.8.17: "Check LFG" lists the Warlocks who are listed under Custom in the game's own Looking For Group window, with their note, under
+  the drivers. A click on one opens a whisper to them.
+- 1.8.16: the lowest price that is listed is 25s (was 50s).
+- 1.8.15: drivers who ask less than 1g (from 50s, with an older Wuber) are listed like any other. Wuber leaves them out.
+- 1.8.14: the line to the party only says that the player is getting a Guber summon, and where to.
+- 1.8.12: "Tell my party when I leave" is on until the player turns it off.
+- 1.8.11: a new switch, off at first: "Tell my party when I leave". A click on "Leave group" then says in the group's chat that the player
+  is getting a Guber summon, and where to.
+- 1.8.10: Guber looks for drivers for 20 seconds about every 10 minutes while its window is shut, so the list has drivers in it when it
+  opens. Not in a fight, in a dungeon, on a ride or while the player is away.
+  Beside an installed Wuber the network now knows when Guber's window is open; before, it looked for drivers only with Wuber's own window.
 - 1.8.9: each driver's row says the zone the place is in: Stratholme, Eastern Plaguelands.
 - 1.8.8: an alert can also be set when the drivers listed are all busy or paused, not only when the list is empty.
 - 1.8.7: when nothing matches what is typed, the nearest town, zone or driver is shown: "tuneris" asks "Did you mean Tanaris?". Nobody is picked by a guess.

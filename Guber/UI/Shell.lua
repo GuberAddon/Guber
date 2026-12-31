@@ -14,10 +14,12 @@ local function board() return rawget(_G, "Guber") end
 -- The window, as the other files ask for it
 ---------------------------------------------------------------------------
 
-function UI.IsShown()
+local function open()
 	local b = board()
 	return b ~= nil and b.IsShown() == true
 end
+-- (the network asks this: a short look while the window is shut counts too, Board.lua)
+function UI.IsShown() return open() or board() ~= nil and board().Looking() end
 function UI.Refresh(soon)
 	local b = board()
 	if b then b.Soon(soon) end
@@ -116,14 +118,14 @@ local function onRide()
 		if asked and asked ~= text then UI.ToastGone(asked) end
 		asked = (rv.portalUp or rv.state == "paying") and text or nil
 		if not text then return end
-		if UI.IsShown() then
+		if open() then
 			if SOUND[kind] then W.Sound(SOUND[kind]) end
 		else
 			UI.Toast(text, kind)
 		end
 	end)
 	if rv.state == "arrived" and not rv.portalUp and UI.OpenForPay then UI.OpenForPay("arrived") end
-	UI.FlashMinimap(rv.portalUp and not UI.IsShown())
+	UI.FlashMinimap(rv.portalUp and not open())
 end
 W.Listen("RIDE", function()
 	W.Safe("ride note", onRide)

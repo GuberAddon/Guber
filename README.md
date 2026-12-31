@@ -2,7 +2,7 @@
 
 <img src="art/guber-logo-400.png" alt="Guber logo: a gold G on a round medal" width="120">
 
-A small World of Warcraft addon for booking summons in WoW Forever. Type where you want to go, pick a driver, and press one button.
+A small World of Warcraft addon for booking summons and finding mage portals in WoW Forever. Type where you want to go, pick a driver, and press one button.
 
 Guber is a fork of [Wuber](https://github.com/WuberAddon/wuber) by Anita Lift. It keeps the rider's part of Wuber and puts it in one new window. It is not made, endorsed or supported by Wuber's author.
 
@@ -16,6 +16,9 @@ Guber is a fork of [Wuber](https://github.com/WuberAddon/wuber) by Anita Lift. I
 - Books in one click, with the price on the button
 - Tells you each step: join the group, wait, accept the summon, pay
 - Can alert you when a driver opens for a town or zone you want, also when the drivers listed are all busy or paused
+- Finds mage portals: the Portals tab lists mages who advertise portals in Trade, Services or /yell, with their price. Pick a city and whisper them from the same window
+- Checks the game's Looking For Group window: **Check LFG** lists the warlocks under Custom, with their note
+- Can tell your party where you are going when you leave it for a summon (a switch in Settings, on at first)
 - Keeps a list of your trips, the time you saved and what you spent
 
 You pay your driver yourself, in the normal trade window.
@@ -32,11 +35,13 @@ You don't need Wuber. If both are installed, Guber uses the Wuber that is alread
 
 Guber uses Wuber's network: hidden addon messages between players. The drivers it shows are players who use Wuber to sell summons. Guber has no driver mode, so to sell summons, use Wuber.
 
+Portals come from the chat your character can see. Guber only reads it, and whispers a mage only when you press the button.
+
 ## What changed from Wuber
 
 Guber is based on Wuber 3.0.3.
 
-- New: one window for booking, trips and settings, with its own look and icon
+- New: one window for booking, portals, trips and settings, with its own look and icon
 - Removed: driver mode, food and water orders, map pins, effects, themes, milestones and translations
 - The rest of the code is Wuber's, cut down to what the window uses
 

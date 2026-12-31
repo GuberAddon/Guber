@@ -8,7 +8,7 @@
 local _, own = ...
 local W = Wuber -- Guber's own copy of Wuber's network, or the installed Wuber when that is on (Boot.lua)
 local ALONE = W ~= nil and W == own
-local VERSION = "1.8.9"
+local VERSION = "1.8.22"
 local Board = {}
 Guber = Board
 
@@ -25,7 +25,7 @@ local C = {
 	field = { 0.051, 0.043, 0.035 }, border = { 0.42, 0.337, 0.188 }, line = { 0.231, 0.2, 0.153 },
 	edge = { 0.522, 0.459, 0.322 }, red = { 0.49, 0.086, 0.063 }, redHot = { 0.62, 0.12, 0.09 }, redEdge = { 0.753, 0.541, 0.18 },
 	gold = { 1, 0.82, 0 }, warn = { 1, 0.42, 0.34 }, text = { 0.925, 0.898, 0.839 }, muted = { 0.722, 0.678, 0.596 }, dim = { 0.627, 0.584, 0.498 },
-	driver = { 0.639, 0.643, 0.96 },
+	driver = { 0.639, 0.643, 0.96 }, mage = { 0.41, 0.8, 0.94 },
 }
 
 local f -- the window
@@ -121,11 +121,12 @@ end
 ---------------------------------------------------------------------------
 
 local UI, Secure, Kit -- Wuber's own parts, looked up at login
+local theirUI -- beside an installed Wuber: its own table of screens (countWindow)
 
 -- nil when everything this window needs is there, else what is missing (a Wuber update may move things)
 local function missing()
 	if type(W) ~= "table" then return "Wuber" end
-	UI = W.UI
+	UI = theirUI or W.UI
 	local mod = type(W.Mod) == "function" and W.Mod or function() end
 	Secure, Kit = mod("UI.Secure"), mod("UI.Kit")
 	if type(UI) ~= "table" then return "UI" end
@@ -361,6 +362,146 @@ local function drivers()
 	return rows, open, all
 end
 
+-- What the list shows. Ride: the drivers, and under them the Warlocks from the game's own Looking For Group window (Lfg.lua) in a
+-- random order: their price stands only in their note, which the game lets an addon show but not read. Portals: the Mages who sell
+-- portals in the chat (Portals.lua), by price. others: the Warlocks or Mages that are shown.
+local LFG_KEEP = 600 -- seconds
+local list, others = {}, {}
+local lfgHead = { head = true, state = "head" }
+local function near(e, q, names)
+	if q == "" or e.words:find(q, 1, true) then return true end
+	if e.to and #e.to == 0 then -- (a Mage who names no city goes to any)
+		for _, name in ipairs(names) do
+			local p = type(W.PlaceNamed) == "function" and W.PlaceNamed(name)
+			if type(p) == "table" and p.kind == "city" and name ~= e.from then return true end
+		end
+		return false
+	end
+	for _, name in ipairs(names) do
+		for _, at in ipairs(e.go or { e.area }) do
+			if W.GoesTo(at, name) or inZone(at, name) or not e.to and inZone(name, at) then return true end
+		end
+	end
+	return false
+end
+local function listed(e) return not pool[e.key] and e.key ~= W.myKey and not (W.HiddenByMe and W.HiddenByMe(e.key)) end -- (a driver of the list above is there already)
+local function byPrice(a, b)
+	local pa, pb = a.price or math.huge, b.price or math.huge
+	if pa ~= pb then return pa < pb end
+	local la, lb = luckOf(a.key), luckOf(b.key)
+	if la ~= lb then return la < lb end
+	return a.key < b.key
+end
+local function append(head, some)
+	table.sort(some, byPrice)
+	if head then list[#list + 1] = head end
+	for _, e in ipairs(some) do list[#list + 1], others[#others + 1] = e, e end
+end
+local function warlocks(q, names, drivers)
+	local Lfg = own.Lfg
+	if not Lfg.at or GetTime() - Lfg.at > LFG_KEEP then return end
+	local some, total = {}, 0
+	for _, e in ipairs(Lfg.list) do
+		if not e.key then
+			e.key, e.other, e.state, e.fare = W.Key(e.name) or e.name, true, "open", "LFG"
+			e.short = W.ShowName(e.name, "driver", "full")
+			e.place = e.area and (W.PlaceLabel(e.area) or e.area) or "Somewhere"
+			e.words = (e.place .. "\n" .. (e.area or "") .. "\n" .. e.name):lower()
+		end
+		if listed(e) then
+			total = total + 1
+			if near(e, q, names) then some[#some + 1] = e end
+		end
+	end
+	if #some == 0 and (total == 0 or drivers == 0) then return end
+	lfgHead.place = #some == 0 and "From LFG: none there, " .. total .. " elsewhere"
+		or "From LFG: " .. (#some == 1 and "1 warlock" or #some .. " warlocks") .. ", price in the note"
+	append(lfgHead, some)
+end
+local function typed() return (state.query:lower():gsub("^%s+", ""):gsub("%s+$", "")) end
+-- the places that the typed words may mean, added to names
+local function meant(q, names)
+	if q == "" then return names end
+	local place, choices = W.PlaceFromWords(q, true)
+	for _, p in ipairs(type(place) == "table" and { place } or type(choices) == "table" and choices or {}) do names[#names + 1] = p.name end
+	return names
+end
+local function empty()
+	for i = #list, 1, -1 do list[i] = nil end
+	for i = #others, 1, -1 do others[i] = nil end
+end
+local function withOthers(rows)
+	empty()
+	for i, d in ipairs(rows) do list[i] = d end
+	f.lfgAt = #list -- (what a check of the LFG window found begins after this row)
+	local q = typed()
+	warlocks(q, meant(q, { guess.place }), #rows)
+	return list, others
+end
+
+-- The Mages for what is typed; the city the player is in (here) is left out of all of it. Also: how many there are in all, the cities
+-- to go to, the city that the typed words mean, the name of the nearest city when the words are none, and whether they mean here.
+-- A Mage can open a portal to any city, so for a city all are listed: those who offer it first (their number is the last answer).
+local function portals()
+	empty()
+	local some, total, cities, there = {}, 0, {}, false
+	local all, here = own.Portals.Cities()
+	for _, name in ipairs(all) do if name ~= here then cities[#cities + 1] = W.PlaceLabel(name) or name end end
+	if f.here ~= here then
+		f.here = here
+		if here and typed() == (W.PlaceLabel(here) or here):lower() then -- (the player has arrived in the city that was looked for)
+			state.query, state.other = "", nil
+			f.search:SetText("")
+		end
+	end
+	local q = typed()
+	local names, near1 = meant(q, {}), nil
+	if q ~= "" and #names == 0 and #q > 3 and type(W.EditDistance) == "function" then
+		local least
+		for _, p in ipairs(type(W.PLACES) == "table" and W.PLACES or {}) do
+			local n = p.kind == "city" and (type(W.PlaceForMe) ~= "function" or W.PlaceForMe(p)) and off(plain(q), plain(p.name), true) or nil
+			if n and (not least or n < least) then least, names[1], near1 = n, p.name, W.PlaceLabel(p.name) or p.name end
+		end
+	end
+	for i = #names, 1, -1 do
+		if names[i] == here then
+			there = true
+			table.remove(names, i)
+		end
+	end
+	local goal
+	for _, name in ipairs(names) do for _, city in ipairs(all) do if name == city then goal = goal or name end end end
+	local more = {}
+	for _, e in ipairs(own.Portals.List()) do
+		if not e.words or e.seenIn ~= here then
+			local to = {}
+			e.go, e.seenIn = {}, here
+			for _, name in ipairs(e.to) do
+				if name ~= here then e.go[#e.go + 1], to[#to + 1] = name, W.PlaceLabel(name) or name end
+			end
+			e.place = #to > 0 and table.concat(to, ", ") or "Any city"
+			e.words = (e.place .. "\n" .. table.concat(e.go, "\n") .. "\n" .. e.name):lower()
+			e.other, e.chat, e.state, e.fare = true, true, "open", e.price and W.MoneyShown(e.price) or "Ask"
+			e.short = W.ShowName(e.name, "driver", "full")
+			e.line = e.short .. (e.from and " in " .. (W.PlaceLabel(e.from) or e.from) or "")
+		end
+		if e.key ~= W.myKey and (#e.go > 0 or #e.to == 0) and not (W.HiddenByMe and W.HiddenByMe(e.key)) then
+			total = total + 1
+			if near(e, q, names) then some[#some + 1] = e elseif goal then more[#more + 1] = e end
+		end
+	end
+	append(nil, some)
+	append(nil, more)
+	return list, total, cities, goal, near1, there and (W.PlaceLabel(here) or here) or nil, #some
+end
+-- the one the player picked, while it is listed
+local function pickedOther()
+	if not state.other then return nil end
+	for _, e in ipairs(others) do if e.key == state.other then return e end end
+	state.other, state.hand = nil, false
+	return nil
+end
+
 -- the places with an open driver, those with the most first
 function topPlaces(all)
 	local count, list = {}, {}
@@ -419,6 +560,7 @@ end
 
 local function search(text)
 	state.query, state.offset, state.key, state.hand, state.skip = text, 0, nil, false, nil
+	if state.tab ~= "portals" then state.other = nil end -- (a Mage stays picked while the new words list them)
 	seen()
 	redraw()
 end
@@ -452,9 +594,10 @@ local function buildTop(p)
 		b:Hide()
 		b.label:SetWordWrap(false)
 		b:SetScript("OnClick", function(self)
+			local place = not (state.tab == "portals" and self.chosen) and self.place or "" -- (Portals has no "Anywhere": the same city again)
 			e:ClearFocus()
-			search(self.place or "")
-			e:SetText(self.place or "")
+			search(place)
+			e:SetText(place)
 		end)
 		f.chips[i] = b
 	end
@@ -473,6 +616,24 @@ local function buildTop(p)
 	f.sort.label:ClearAllPoints()
 	f.sort.label:SetPoint("RIGHT", f.sort, "RIGHT", 0, 0)
 	f.sort.label:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+	f.check = button(low, "bare", "Check LFG", 13, function()
+		own.Lfg.Check()
+		redraw()
+	end)
+	f.check:SetSize(66, 24)
+	f.check:SetPoint("TOPRIGHT", low, "TOPRIGHT", -PAD - 116, -83)
+	f.check.label:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+end
+
+-- The words for a Mage, short enough to be seen whole: they always say where to, the city that is looked for or the only one the Mage
+-- offers. None as long as that is not known (the box asks for a city then, and nothing is sent).
+local function askPortal(d)
+	local to = f.goal or #d.go == 1 and d.go[1] or nil
+	return to and "Hi! Portal to " .. (W.PlaceLabel(to) or to) .. " please?" or ""
+end
+local function setWords(text)
+	f.words:SetText(text)
+	f.words:SetCursorPosition(0) -- (a long text shows its beginning)
 end
 
 local function buildList(p)
@@ -522,8 +683,14 @@ local function buildList(p)
 			local d = self.driver
 			if not d or d.state ~= "open" or state.riding then return end
 			if GetTime() - (f.movedAt or 0) < 0.4 then return end -- (the list has just moved under the mouse)
-			state.key, state.hand = d.key, true
+			state.key, state.other, state.hand = not d.other and d.key or nil, d.other and d.key or nil, true
 			seen()
+			if d.other then
+				f.search:ClearFocus()
+				if d.chat then f.asked = askPortal(d) end
+				setWords(d.chat and f.asked or "Hi! Can I get a summon please?")
+				return redraw()
+			end
 			f.search:ClearFocus()
 			UI.Picked("request")
 			redraw()
@@ -606,22 +773,21 @@ local function fitTowns(n)
 	pcall(UI.SyncSecure) -- (Wuber's own button goes along with Summon and Cancel)
 end
 
-local function drawList(rows, open, all, note)
-	local places = f.towns
+local function drawTowns(places, only) -- only: without "Anywhere"
 	local q = state.query:lower()
-	local sign = q .. "|" .. table.concat(places, "|")
+	local sign = (only and "only|" or "") .. q .. "|" .. table.concat(places, "|")
 	if sign ~= f.townSign or f.opening then
 		f.townSign = sign
 		local x, line = PAD, 1
 		for i, b in ipairs(f.chips) do
-			b.place = i == 1 and "" or places[i - 1]
+			if only then b.place = places[i] else b.place = i == 1 and "" or places[i - 1] end
 			if b.place then
 				local on = q == b.place:lower()
 				local bg, fg = on and C.gold or C.header, on and C.panel or C.text
 				b.chosen = on
 				b.bg:SetColorTexture(bg[1], bg[2], bg[3], 1)
 				b.label:SetTextColor(fg[1], fg[2], fg[3])
-				say(b.label, i == 1 and "Anywhere" or b.place)
+				say(b.label, b.place == "" and "Anywhere" or b.place)
 				-- each as wide as its name; the next row when it does not fit any more
 				local w = math.min(WIDTH - PAD * 2, math.ceil(b.label:GetStringWidth()) + 16)
 				if x + w > WIDTH - PAD and x > PAD then x, line = PAD, line + 1 end
@@ -641,16 +807,64 @@ local function drawList(rows, open, all, note)
 		if line > f.chipRows or f.opening then fitTowns(line) end
 		f.opening = false
 	end
+end
+
+local function drawRows(show)
+	state.offset = math.max(0, math.min(state.offset, #show - ROWS))
+	for i, r in ipairs(f.rows) do
+		local d = show[i + state.offset]
+		shown(r, d ~= nil)
+		r.driver = d
+		r.chosen = d ~= nil and not d.head and not state.riding and d.key == (d.other and state.other or not d.other and state.key)
+		shown(r.bg, r.chosen)
+		shown(r.bar, r.chosen)
+		if d then
+			local lfg = d.other and not d.chat
+			tint(r.place, d.head and C.gold or C.text)
+			tint(r.name, lfg and C.text or d.chat and C.mage or C.driver)
+			tint(r.zone, lfg and C.driver or C.muted)
+			tint(r.price, lfg and C.muted or C.text)
+			local most = d.head and WIDTH - PAD * 2 or d.chat and 250 or 200
+			say(r.place, d.place)
+			r.place:SetWidth(most)
+			r.place:SetWidth(math.min(most, math.ceil(r.place:GetStringWidth()) + 1))
+			r.name:SetWidth((d.head or lfg) and WIDTH - PAD * 2 - 2 or d.chat and 240 or 200)
+			say(r.zone, lfg and d.short or d.zone or "")
+			r.zone:SetAlpha(d.state == "open" and 1 or 0.6)
+			say(r.name, d.head and "" or lfg and (d.note or "No note") or d.line or d.short)
+			say(r.price, d.fare or "")
+			local ago = d.chat and math.floor((GetTime() - d.at) / 60) or 0
+			say(r.away, d.chat and (ago < 1 and "Just now" or ago .. " min ago") or d.state == "busy" and "Busy" or d.state == "paused" and "Paused" or "")
+			r.place:SetAlpha((d.head or d.state == "open") and 1 or 0.6)
+			r.price:SetAlpha(d.state == "open" and 1 or 0.6)
+		end
+	end
+	local more = #show > ROWS
+	shown(f.thumb, more)
+	if more then
+		local track = ROWS * ROW_H
+		local h = math.max(24, track * ROWS / #show)
+		f.thumb:SetHeight(h)
+		f.thumb:ClearAllPoints()
+		f.thumb:SetPoint("TOPRIGHT", f.list, "TOPRIGHT", -1, -(track - h) * state.offset / (#show - ROWS))
+	end
+end
+
+local function drawList(rows, open, all, note, show)
+	drawTowns(f.towns)
 	local any = #rows > 0
-	local c = note and C.gold or C.muted
+	local status = own.Lfg.Status()
+	local c = (status or note) and C.gold or C.muted
 	tint(f.count, c)
-	say(f.count, note or any and guess.name and "Did you mean " .. guess.name .. "?" or any and (open == 1 and "1 driver ready" or open .. " drivers ready") or "")
+	say(f.count, status or note or any and guess.name and "Did you mean " .. guess.name .. "?"
+		or any and (open == 1 and "1 driver ready" or open .. " drivers ready") or "")
 	say(f.sort.label, state.sort == "price" and "Sorted by price" or "Sorted by place")
 	shown(f.sort, any)
-	shown(f.list, any)
-	shown(f.none, not any and not state.riding)
+	shown(f.check, not status and not state.riding and f.count:GetStringWidth() < 124) -- (a longer line has its place)
+	shown(f.list, #show > 0)
+	shown(f.none, #show == 0 and not state.riding)
 	f.list:SetAlpha(state.riding and 0.4 or 1)
-	if not any then
+	if #show == 0 then
 		local none, typed = f.none, state.query:gsub("%s", "") ~= ""
 		local place = alertPlace()
 		say(none.title, typed and guess.name and "Nobody is driving to " .. guess.name or typed and "Nobody is driving there now" or "No drivers found yet")
@@ -659,36 +873,11 @@ local function drawList(rows, open, all, note)
 		sayAlert(none.alert, place)
 		return
 	end
-	state.offset = math.max(0, math.min(state.offset, #rows - ROWS))
-	for i, r in ipairs(f.rows) do
-		local d = rows[i + state.offset]
-		shown(r, d ~= nil)
-		r.driver = d
-		r.chosen = d ~= nil and d.key == state.key and not state.riding
-		shown(r.bg, r.chosen)
-		shown(r.bar, r.chosen)
-		if d then
-			say(r.place, d.place)
-			r.place:SetWidth(200)
-			r.place:SetWidth(math.min(200, math.ceil(r.place:GetStringWidth()) + 1))
-			say(r.zone, d.zone)
-			r.zone:SetAlpha(d.state == "open" and 1 or 0.6)
-			say(r.name, d.short)
-			say(r.price, d.fare)
-			say(r.away, d.state == "busy" and "Busy" or d.state == "paused" and "Paused" or "")
-			r.place:SetAlpha(d.state == "open" and 1 or 0.6)
-			r.price:SetAlpha(d.state == "open" and 1 or 0.6)
-		end
+	if own.Lfg.fresh then
+		own.Lfg.fresh = false
+		if #show > f.lfgAt then state.offset = f.lfgAt end -- (what was asked for comes into view)
 	end
-	local more = #rows > ROWS
-	shown(f.thumb, more)
-	if more then
-		local track = ROWS * ROW_H
-		local h = math.max(24, track * ROWS / #rows)
-		f.thumb:SetHeight(h)
-		f.thumb:ClearAllPoints()
-		f.thumb:SetPoint("TOPRIGHT", f.list, "TOPRIGHT", -1, -(track - h) * state.offset / (#rows - ROWS))
-	end
+	drawRows(show)
 end
 
 local STEPS = { "Asked", "Accepted", "In group", "Portal", "Arrived" }
@@ -721,7 +910,9 @@ local function buildPanel(p)
 		if GetTime() - (self.came or 0) < 0.5 then return end -- (a click meant for Summon, which was here a moment ago)
 		local booking = W.Mod("UI.Rider.Booking")
 		local leave = UI.LeaveGroup or type(booking) == "table" and booking.leaveGroup -- (alone: UI/Shell.lua; else Wuber's own)
-		if type(leave) == "function" then leave() end
+		if type(leave) ~= "function" then return end
+		Board.TellParty()
+		leave()
 	end)
 	f.leave:SetSize(WIDTH - PAD * 2 - 2, 42)
 	f.leave:SetPoint("BOTTOMLEFT", a, "BOTTOMLEFT", PAD, 8)
@@ -743,6 +934,39 @@ local function buildPanel(p)
 	f.cancel:SetSize(70, 26)
 	f.cancel:SetPoint("TOPRIGHT", a, "TOPRIGHT", -PAD, -8)
 
+	-- a Warlock from LFG or a Mage from the chat is asked with a whisper, sent by the player's own click
+	a.note = label(a, 14, C.text)
+	a.note:SetPoint("TOPLEFT", a, "TOPLEFT", PAD, -38)
+	a.note:SetSize(WIDTH - PAD * 2 - 2, 36)
+	a.note:SetJustifyV("TOP")
+	local e = CreateFrame("EditBox", nil, a)
+	e:SetSize(WIDTH - PAD * 2 - 100, 36)
+	e:SetPoint("BOTTOMLEFT", a, "BOTTOMLEFT", PAD, 11)
+	box(e, C.field, C.edge)
+	e:SetFont(BODY_FONT, 13, "")
+	e:SetTextColor(C.text[1], C.text[2], C.text[3])
+	e:SetTextInsets(8, 8, 0, 0)
+	e:SetAutoFocus(false)
+	e:SetMaxLetters(120)
+	f.words = e
+	e.hint = label(e, 13, C.gold)
+	e.hint:SetPoint("LEFT", e, "LEFT", 8, 0)
+	e.hint:SetText("Pick a city at the top first")
+	e.hint:Hide()
+	e:SetScript("OnTextChanged", function(self)
+		local none = (self:GetText() or "") == ""
+		shown(self.hint, none and state.view == "portals")
+		f.send:SetAlpha(none and 0.45 or 1)
+	end)
+	f.send = button(a, "main", "Whisper", 15, function() Board.Whisper() end)
+	f.send:SetSize(92, 36)
+	f.send:SetPoint("BOTTOMRIGHT", a, "BOTTOMRIGHT", -PAD, 11)
+	e:SetScript("OnEnterPressed", function(self)
+		self:ClearFocus()
+		Board.Whisper()
+	end)
+	e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
 	a.steps = {}
 	local w = (WIDTH - PAD * 2 - 18) / #STEPS
 	for i, name in ipairs(STEPS) do
@@ -756,7 +980,7 @@ local function buildPanel(p)
 	end
 	f.panel = a
 
-	local links = { { "Ride", "ride" }, { "Trips", "trips" }, { "Settings", "settings" } }
+	local links = { { "Ride", "ride" }, { "Portals", "portals" }, { "Trips", "trips" }, { "Settings", "settings" } }
 	f.links = {}
 	local lw = (WIDTH - 2) / #links
 	for i, it in ipairs(links) do
@@ -772,14 +996,61 @@ local function buildPanel(p)
 	end
 end
 
-local function drawPick(all, waiting) -- waiting: drivers are listed, and none of them is ready
+-- "Tell my party when I leave" (on until the player turns it off): one line in the group's own chat, on the click on "Leave group"
+local toldAt
+local function tellParty()
+	local d = state.key and UI.Driver(state.key) or nil
+	if GuberDB.tellParty == false or not d or not IsInGroup() or toldAt and GetTime() - toldAt < 10 then return end
+	if type(W.Restricted) == "function" and W.Restricted() then return end -- (the game takes no chat from an addon in a fight)
+	toldAt = GetTime()
+	local queue = IsInGroup(2) and not IsInGroup(1) -- (a group the game put together has a chat of its own)
+	local send = type(C_ChatInfo) == "table" and C_ChatInfo.SendChatMessage or SendChatMessage
+	pcall(send, "Leaving the group to get a Guber summon to " .. (W.PlaceLabel(d.dest) or d.dest) .. ".",
+		queue and "INSTANCE_CHAT" or IsInRaid() and "RAID" or "PARTY")
+end
+Board.TellParty = tellParty
+
+local sent = {} -- [key] = when: nobody is whispered twice by a double click
+function Board.Whisper()
+	local e = pickedOther()
+	local text = e and f.words:GetText():gsub("^%s+", ""):gsub("%s+$", "") or ""
+	if text == "" or #text > 255 or sent[e.key] and GetTime() - sent[e.key] < 15 then return end
+	local chat = type(C_ChatInfo) == "table" and C_ChatInfo or {}
+	if type(chat.InChatMessagingLockdown) == "function" and chat.InChatMessagingLockdown() then
+		return print("|cffffd100Guber:|r the game takes no whispers from an addon in here.")
+	end
+	if pcall(chat.SendChatMessage or SendChatMessage, text, "WHISPER", nil, W.Tell(e.name)) then sent[e.key] = GetTime() end
+	redraw()
+end
+local function drawOther(e)
+	local a = f.panel
+	a.title:SetWidth(262) -- (no Cancel beside it)
+	a.note:SetHeight(e.chat and 45 or 36)
+	say(a.title, e.short)
+	say(a.price, e.fare)
+	a.note:SetFont(BODY_FONT, e.chat and #e.note > 90 and 12 or 14, "") -- (a long line from the chat: three rows of it fit)
+	say(a.note, e.note or "No note")
+	say(a.help, "")
+	say(a.small, "")
+	shown(f.alert, false)
+	shown(f.leave, false)
+	shown(f.ask, false)
+	local done = sent[e.key] and GetTime() - sent[e.key] < 15
+	say(f.send.label, done and "Sent" or "Whisper")
+	local none = f.words:GetText() == ""
+	shown(f.words.hint, none and state.view == "portals")
+	f.send:SetAlpha((done or none) and 0.45 or 1)
+	UI.Slot("request", f.ask, nil, "gone")
+end
+
+local function drawPick(all, waiting) -- waiting: drivers are listed, and none of them is ready ("other": only Warlocks from LFG are)
 	local a = f.panel
 	local d = state.key and UI.Driver(state.key) or nil
 	local place = waiting and alertPlace() or nil
 	sayAlert(f.alert, place)
 	if waiting then
-		say(a.title, "Nobody is ready now")
-		say(a.help, "The drivers above are busy or paused.")
+		say(a.title, waiting == "other" and "No drivers found" or "Nobody is ready now")
+		say(a.help, waiting == "other" and "The summoners above are from LFG." or "The drivers above are busy or paused.")
 		tint(a.small, C.muted)
 		say(a.small, place and "Set an alert and you can close this window." or "Type a town to set an alert.")
 		say(a.price, "")
@@ -821,6 +1092,48 @@ local function drawPick(all, waiting) -- waiting: drivers are listed, and none o
 	else
 		UI.Slot("request", f.ask, nil, why == "busy" and words or why)
 	end
+end
+
+-- The Portals tab: the list and the panel of the Ride tab, with the Mages from the chat
+local function drawPortals()
+	local show, total, cities, goal, near1, there, first = portals()
+	local a, any = f.panel, #show > 0
+	f.goal = goal
+	drawTowns(cities, true)
+	tint(f.count, any and near1 and C.gold or C.muted)
+	say(f.count, not any and "" or near1 and "Did you mean " .. near1 .. "?" or first < #show and (first > 0 and first .. " offer it, " .. #show - first .. " more to ask" or "Nobody offers it, but you can ask")
+		or #show == 1 and "1 mage selling portals" or #show .. " mages, cheapest first")
+	shown(f.sort, false)
+	shown(f.check, false)
+	shown(f.list, any)
+	shown(f.none, not any)
+	f.list:SetAlpha(1)
+	if any then drawRows(show)
+	else
+		say(f.none.title, there and "You are in " .. there .. " already" or total > 0 and "No portals there now" or "No portals heard yet")
+		say(f.none.help, (total > 0 or there) and "Clear the search to see every mage." or "Guber listens to Trade and /yell. Mages who sell portals show up here.")
+		shown(f.none.alert, false)
+	end
+	local e = pickedOther()
+	if e and f.words:GetText() == f.asked and askPortal(e) ~= f.asked then -- (another city is looked for now; the player's own words stay)
+		f.asked = askPortal(e)
+		setWords(f.asked)
+	end
+	for _, s in ipairs({ a.note, f.words, f.send }) do shown(s, e ~= nil) end
+	for _, s in ipairs(a.steps) do
+		shown(s.bar, false)
+		shown(s.name, false)
+	end
+	shown(f.cancel, false)
+	if e then return drawOther(e) end
+	say(a.title, any and "Pick a mage" or "")
+	say(a.help, any and "Click one above to whisper them." or "")
+	tint(a.small, C.muted)
+	say(a.small, any and "You need to be in the same city as the mage." or "")
+	say(a.price, "")
+	shown(f.leave, false)
+	shown(f.ask, false)
+	shown(f.alert, false)
 end
 
 -- the headline, the line under it and the step now
@@ -1019,6 +1332,9 @@ local SETS = {
 	{ "Sounds", "Chimes and the summon alert", plain("sound") },
 	{ "Join my driver's group", "Accepts your booked driver's invite", plain("autoAccept") },
 	{ "Leave the group after I pay", "A few seconds after your payment", plain("autoLeave") },
+	{ "Tell my party when I leave", "Says you're getting a Guber summon", function() return GuberDB.tellParty ~= false end, function(on)
+		GuberDB.tellParty = on
+	end },
 	{ "Thank my driver", "A short whisper after you pay", function()
 		return W.db.thankWhisper ~= false and W.db.thankText ~= ""
 	end, function(on)
@@ -1112,15 +1428,31 @@ local function drawSettings()
 	say(a.about, "Guber " .. VERSION .. " · built on Wuber " .. tostring(W.VERSION or "") .. " by Anita Lift")
 end
 
--- "ride" (the drivers), "trips" or "settings": what the window shows
+-- Ride and Portals share the search, the list and the panel; each keeps what was typed and picked in it. state.tab: whose these are now
+local KEEP, HINT = { "query", "offset", "key", "hand", "skip", "other" }, { ride = "Where to? Town, zone or driver", portals = "Where to? City or mage" }
+local kept = { ride = { query = "", offset = 0 }, portals = { query = "", offset = 0 } }
+local function tab(name)
+	local old, new = kept[state.tab or "ride"], kept[name]
+	if not new or name == (state.tab or "ride") then return end
+	for _, k in ipairs(KEEP) do old[k], state[k] = state[k], new[k] end
+	old.words = f.words:GetText()
+	setWords(new.words or "")
+	state.tab = name
+	f.search.hint:SetText(HINT[name])
+	f.search:SetText(state.query)
+end
+
+-- "ride" (the drivers), "portals", "trips" or "settings": what the window shows
 local function view(name)
 	if state.view == name then return end
+	tab(name)
 	state.view, state.tripOffset, trips.at = name, 0, nil
 	f.search:ClearFocus()
+	f.words:ClearFocus()
 	shown(f.trips, name == "trips")
 	shown(f.settings, name == "settings")
-	shown(f.top, name == "ride")
-	shown(f.low, name == "ride")
+	shown(f.top, kept[name] ~= nil)
+	shown(f.low, kept[name] ~= nil)
 	for _, b in ipairs(f.links) do tint(b.label, b.view == name and C.gold or C.muted) end
 end
 
@@ -1145,33 +1477,40 @@ local function draw()
 	f.dirty, f.waited = false, 0
 	local rv = UI.Ride()
 	rv = rv and Kit.rideActive(rv) and rv or nil
-	state.riding = rv ~= nil
 	-- a ride that begins or goes on is never missed over the other pages
 	local mark = rv and rv.id .. "/" .. tostring(rv.state) .. (rv.portalUp and "/up" or "") or nil
 	local ended = not mark and state.mark and UI.Ride()
 	if mark and mark ~= state.mark or ended and ended.state ~= "done" then view("ride") end
 	state.mark = mark
+	f.panel.title:SetWidth(218)
+	state.riding = rv ~= nil and state.view ~= "portals"
 	if rv then
 		mine[rv.id] = true
-		state.key, state.hand = rv.driverKey, false
+		if state.tab ~= "portals" then state.key, state.hand, state.other = rv.driverKey, false, nil end
 	end
 	if state.view ~= "ride" then
-		if state.view == "trips" then drawTrips() else drawSettings() end
+		if state.view == "trips" then drawTrips() elseif state.view == "portals" then drawPortals() else drawSettings() end
 		UI.Slot("request", f.ask, nil, rv and "active" or "gone")
 		UI.Slot("cancel", f.cancel, nil)
+		if state.view == "portals" then pcall(UI.SyncSecure) end
 		return
 	end
 	local rows, open, all = drivers()
 	local note = lastRide() -- (first: it lets go of a driver who said no)
 	if not rv then autoPick(rows) end
-	drawList(rows, open, all, note)
+	local show, found = withOthers(rows)
+	local other = not rv and pickedOther() or nil
+	drawList(rows, open, all, note, show)
+	for _, s in ipairs({ f.panel.note, f.words, f.send }) do shown(s, other ~= nil) end
 	for _, s in ipairs(f.panel.steps) do
 		shown(s.bar, state.riding)
 		shown(s.name, state.riding)
 	end
 	local can = rv ~= nil and Kit.cancellable(rv) and true or false
 	shown(f.cancel, can)
-	if rv then drawRide(rv) else drawPick(all, #rows > 0 and open == 0) end
+	if rv then drawRide(rv)
+	elseif other then drawOther(other)
+	else drawPick(all, #rows > 0 and open == 0 or #rows == 0 and #found > 0 and "other") end
 	UI.Slot("cancel", f.cancel, can and not underMap(f.cancel) and {} or nil)
 	if underMap(f.ask) then UI.Slot("request", f.ask, nil, "gone") end
 	pcall(UI.SyncSecure) -- (the hidden buttons go away while the map lies over them, and come back after it)
@@ -1296,7 +1635,7 @@ end
 function Board.Pick(key)
 	Board.Search("")
 	if not f or state.riding or not UI.Driver(key) then return end
-	state.key, state.hand = key, true
+	state.key, state.hand, state.other = key, true, nil
 	redraw()
 end
 
@@ -1325,6 +1664,60 @@ local function holdWuber()
 	end
 end
 
+-- The network looks for drivers only while a window is open. So that the list is not empty when this one opens, it is told so for
+-- LOOK_LONG s about every LOOK_EVERY s while the window is shut: a handful of hidden messages each time.
+local LOOK_FIRST, LOOK_EVERY, LOOK_LONG = 45, 600, 20
+local lookAt, lookTill
+
+function Board.Looking() return lookTill ~= nil and GetTime() < lookTill end
+
+local function says(name)
+	local fn = W[name]
+	return type(fn) == "function" and fn() and true or false
+end
+-- (not in a fight, a dungeon or on a ride, nor while the player is away or drives with Wuber)
+local function mayLook()
+	local me = type(W.Char) == "function" and W.Char() or nil
+	return not (says("InCombat") or says("InInstance") or says("RideActive") or type(me) == "table" and me.drive == true
+		or type(W.Plain) == "function" and W.Plain(UnitIsAFK("player")) == true)
+end
+local function look()
+	local t = GetTime()
+	if Board.IsShown() then
+		lookAt, lookTill = t + LOOK_EVERY, nil
+	elseif not mayLook() then
+		lookTill = nil
+	elseif t >= lookAt then -- (not all players at the same moment)
+		lookAt, lookTill = t + LOOK_EVERY * (0.9 + math.random() * 0.2), t + LOOK_LONG
+	end
+end
+
+-- Beside an installed Wuber its network asks W.UI whether a window is open, and knows only Wuber's. This one, and a look, count too.
+-- Wuber's own screens keep the table they have, so nothing changes for them.
+local function countWindow()
+	theirUI = W.UI
+	W.UI = setmetatable({ IsShown = function()
+		return type(theirUI.IsShown) == "function" and theirUI.IsShown() == true or Board.IsShown() or Board.Looking()
+	end }, { __index = theirUI, __newindex = theirUI })
+end
+
+-- Beside Wuber: the lowest price that is listed, as Core/Base.lua has it alone. Wuber's own (50s) while the player drives with it: a
+-- driver's Wuber sends its list to others, whose Wuber takes no lower price.
+local LOWEST, theirLowest = 2500, nil
+local function setLowest()
+	if ALONE then return end
+	theirLowest = theirLowest or W.MIN_PRICE_HEARD
+	local me = type(W.Char) == "function" and W.Char() or nil
+	W.MIN_PRICE_HEARD = type(me) == "table" and me.drive == true and theirLowest or LOWEST
+end
+
+-- Wuber leaves out drivers who ask less than 1g (an older Wuber lets them ask from 50s). Guber shows them (alone: Net/Beacons.lua has
+-- no such rule). Both windows read one list, so Wuber's shows them too while Guber is on; nothing of it is saved.
+local function showCheap()
+	local net = W.Mod("Net.Beacons")
+	if type(net) == "table" and type(net.tooLow) == "function" then net.tooLow = function() return false end end
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_LOGOUT")
@@ -1337,7 +1730,17 @@ events:SetScript("OnEvent", function(_, event)
 	end
 	if ALONE then GuberDB.alone = true end
 	if missing() then return end -- (said when the player opens the window)
-	if not ALONE then holdWuber() end
+	if not ALONE then
+		holdWuber()
+		countWindow()
+		showCheap()
+		setLowest()
+	end
+	lookAt = GetTime() + LOOK_FIRST + math.random() * 30
+	C_Timer.NewTicker(5, function()
+		setLowest()
+		look()
+	end)
 	local function soon() if f then f.dirty, f.stale = true, true end end
 	for _, name in ipairs({ "DRIVERS", "SETTINGS", "NETWORK" }) do W.Listen(name, soon) end
 	W.Listen("RIDE", redraw)
