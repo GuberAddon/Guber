@@ -39,6 +39,20 @@ Guber is based on Wuber 3.0.3.
 
 The full list is in [Guber/CHANGES.txt](Guber/CHANGES.txt). Wuber's own history is kept in this repository.
 
+## Size compared with Wuber
+
+Guber is about 63 times smaller than Wuber once installed.
+
+| | Wuber 4.2.0 | Guber 1.8.2 |
+|---|---|---|
+| Installed size | 103.9 MB | 1.7 MB |
+| Zipped | 25.9 MB | 0.55 MB |
+| Files | 541 | 50 |
+| Code | 12.6 MB | 1.6 MB |
+| Pictures | 300 files, 90.8 MB | 2 files, 0.03 MB |
+
+Most of the difference is pictures. Wuber also does much more than Guber: driving, food orders, themes and milestones. Sizes measured on 30 December 2026.
+
 ## License and credits
 
 GPL-3.0-only, the same as Wuber. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
