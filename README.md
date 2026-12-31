@@ -23,7 +23,7 @@ You pay your driver yourself, in the normal trade window.
 2. Copy the `Guber` folder inside it into `World of Warcraft\_forever_\Interface\AddOns`.
 3. Start the game and type `/guber`.
 
-You don't need Wuber. If both are installed, Guber uses the Wuber that is already running and only adds its own window.
+You don't need Wuber. If both are installed, Guber uses the Wuber that is already running and only adds its own window and minimap button.
 
 ## How it finds drivers
 

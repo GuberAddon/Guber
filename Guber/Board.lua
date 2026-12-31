@@ -8,7 +8,7 @@
 local _, own = ...
 local W = Wuber -- Guber's own copy of Wuber's network, or the installed Wuber when that is on (Boot.lua)
 local ALONE = W ~= nil and W == own
-local VERSION = "1.8.2"
+local VERSION = "1.8.3"
 local Board = {}
 Guber = Board
 
@@ -843,6 +843,12 @@ local function plain(key) -- on until the player turns it off
 		W.Fire("SETTINGS", key)
 	end
 end
+-- where the minimap button's place and its switch are kept (UI/Button.lua): beside Wuber apart from those of Wuber's button
+function Board.ButtonStore()
+	if ALONE then return W.db end
+	if type(GuberDB) ~= "table" then GuberDB = {} end
+	return GuberDB
+end
 local SETS = {
 	{ "Sounds", "Chimes and the summon alert", plain("sound") },
 	{ "Join my driver's group", "Accepts your booked driver's invite", plain("autoAccept") },
@@ -855,8 +861,8 @@ local SETS = {
 		W.Fire("SETTINGS", "thankWhisper")
 	end },
 	{ "Ask my guild and group", "Hidden messages that find drivers", plain("groupShare") },
-	{ "Minimap button", "/guber opens this window too", function() return not W.db.minimapHidden end, function(on)
-		W.db.minimapHidden = not on
+	{ "Minimap button", "/guber opens this window too", function() return not Board.ButtonStore().minimapHidden end, function(on)
+		Board.ButtonStore().minimapHidden = not on
 		W.Fire("SETTINGS", "minimapHidden")
 	end },
 }
