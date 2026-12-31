@@ -8,7 +8,7 @@
 local _, own = ...
 local W = Wuber -- Guber's own copy of Wuber's network, or the installed Wuber when that is on (Boot.lua)
 local ALONE = W ~= nil and W == own
-local VERSION = "1.8.3"
+local VERSION = "1.8.5"
 local Board = {}
 Guber = Board
 
@@ -186,16 +186,29 @@ local function gather()
 	for key, d in pairs(pool) do if d.round ~= round then pool[key] = nil end end
 end
 
+-- The same price: a number drawn for each driver decides, not the name, or the same names would win every time.
+-- It is drawn once until the next login or reload, so the rows don't move while the player looks at them.
+local luck = {}
+local function luckOf(key)
+	local n = luck[key]
+	if not n then
+		n = math.random()
+		luck[key] = n
+	end
+	return n
+end
 local function before(a, b)
 	local sa, sb = STATE[a.state], STATE[b.state]
 	if sa ~= sb then return sa < sb end
-	if a.told ~= b.told then return b.told end
 	if state.sort == "place" and a.place ~= b.place then return a.place < b.place end
 	if a.cost ~= b.cost then return a.cost < b.cost end
+	if a.told ~= b.told then return b.told end
+	local la, lb = luckOf(a.key), luckOf(b.key)
+	if la ~= lb then return la < lb end
 	return a.key < b.key
 end
 
--- The drivers for what is typed: open ones first, those heard themselves before those known from another driver, then by price (or place). Nobody is moved up for any other reason.
+-- The drivers for what is typed: open ones first, then by price (or place, then price). At the same price those heard themselves come before those known from another driver, then a random order. Nobody is moved up for any other reason.
 -- Worked out again only when Wuber had news, something was typed or the order changed (and every 5 s, to be sure).
 local rows, open, query, order, gatheredAt = {}, 0, nil, nil, 0
 local named = {} -- the towns that the typed words may mean ("og", "rachet"), where the words themselves are on no row

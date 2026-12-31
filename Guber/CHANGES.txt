@@ -11,6 +11,9 @@ Changed on 2026-12-30:
 - 1.3.0: Eats and Stowaways are switched off in the code; Wrapped, the week, the ride streak and the rider level are no longer shown.
 - 1.3.1: the driver's streak line is no longer shown.
 - 1.3.2: Guber's own look is put on once, over a theme picked earlier; the Food link is gone.
+- 1.8.5: the lowest price is always first, also from a driver who is known only from another driver's list.
+  A fair order: nobody is favoured for their name. At the same price, drivers heard from directly come first, then the order is random.
+- 1.8.4: drivers with the same price are listed in a random order, drawn at each login or reload, and no longer by name.
 - 1.8.3: Guber has its own minimap button beside an installed Wuber too (UI/Button.lua, taken out of UI/Notes.lua).
 - 1.8.2: the sounds are the game's own now and Media/circle is drawn anew, so no sound or picture of Wuber's is left in Guber.
   NOTICE is written for Guber.

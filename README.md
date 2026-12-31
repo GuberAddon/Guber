@@ -10,6 +10,7 @@ Guber is a fork of [Wuber](https://github.com/WuberAddon/wuber) by Anita Lift. I
 
 - Shows who is open now, where they can take you and what they charge
 - Finds a town or a driver by name, and sorts by price or place
+- Lists drivers in a fair order: the lowest price first, and nobody is favoured for their name. At the same price, drivers it hears from directly come first, and the rest is random
 - Books in one click, with the price on the button
 - Tells you each step: join the group, wait, accept the summon, pay
 - Can alert you when a driver opens for a town you want
