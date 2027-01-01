@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Guber
 ## Notes: Book summons from other players in one simple window. Type /guber.
-## Version: 1.8.27
+## Version: 1.8.28
 ## X-License: GPL-3.0-only
 ## X-Based-On: Wuber 3.0.3 by Anita Lift
 ## IconTexture: Interface\AddOns\Guber\Media\icon

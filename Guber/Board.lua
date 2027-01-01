@@ -8,12 +8,14 @@
 local _, own = ...
 local W = Wuber -- Guber's own copy of Wuber's network, or the installed Wuber when that is on (Boot.lua)
 local ALONE = W ~= nil and W == own
-local VERSION = "1.8.27"
+local VERSION = "1.8.28"
 local Board = {}
 Guber = Board
 
-local WIDTH, HEIGHT, PAD = 350, 568, 14
-local ROWS, ROW_H = 6, 42
+local WIDTH, BARE, PAD = 350, 316, 14 -- BARE: the window's height without the rows of its list
+local FEWEST, USUAL, MOST, ROW_H = 4, 6, 16, 42 -- rows the list can have
+local ROWS = USUAL -- rows it has now: the player drags the window's bottom edge (setRows)
+local SMALLEST, BIGGEST = 0.7, 1.5 -- the window's size: the player drags its corner (setSize)
 local CHIPS, CHIP_ROWS, CHIP_H = 30, 6, 30 -- town buttons at most, their rows at most, and a row's height
 
 local latin = not ({ koKR = true, zhCN = true, zhTW = true, ruRU = true })[GetLocale and GetLocale() or "enUS"]
@@ -42,6 +44,20 @@ local function fill(parent, color, layer)
 	return t
 end
 
+-- A line is 1 thick, or as much as one pixel of the screen takes: in a small window the game would leave thinner ones out.
+local thin, hairs = 1, {}
+local function hair(t, upright)
+	hairs[t] = upright and t.SetWidth or t.SetHeight
+	hairs[t](t, thin)
+end
+local function setThin()
+	local _, high = (GetPhysicalScreenSize or function() end)()
+	local now = type(high) == "number" and high > 0 and math.max(1, 768 / (high * f:GetEffectiveScale())) or 1
+	if now == thin then return end
+	thin = now
+	for t, set in pairs(hairs) do set(t, thin) end
+end
+
 local function box(frame, color, edge)
 	frame.bg = fill(frame, color, "BACKGROUND")
 	frame.bg:SetAllPoints(frame)
@@ -49,12 +65,12 @@ local function box(frame, color, edge)
 	for i = 1, 4 do
 		local t = fill(frame, edge, "BORDER")
 		if i <= 2 then
-			t:SetHeight(1)
+			hair(t)
 			local p = i == 1 and "TOP" or "BOTTOM"
 			t:SetPoint(p .. "LEFT", frame, p .. "LEFT", 0, 0)
 			t:SetPoint(p .. "RIGHT", frame, p .. "RIGHT", 0, 0)
 		else
-			t:SetWidth(1)
+			hair(t, true)
 			local p = i == 3 and "LEFT" or "RIGHT"
 			t:SetPoint("TOP" .. p, frame, "TOP" .. p, 0, 0)
 			t:SetPoint("BOTTOM" .. p, frame, "BOTTOM" .. p, 0, 0)
@@ -72,7 +88,7 @@ end
 
 local function rule(parent, y, inset)
 	local t = fill(parent, C.line, "ARTWORK")
-	t:SetHeight(1)
+	hair(t)
 	t:SetPoint("TOPLEFT", parent, "TOPLEFT", inset or 0, y)
 	t:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -(inset or 0), y)
 	return t
@@ -652,7 +668,7 @@ local function buildList(p)
 	end)
 	rule(list, 0)
 	f.list, f.rows = list, {}
-	for i = 1, ROWS do
+	function f.addRow(i)
 		local r = CreateFrame("Button", nil, list)
 		r:RegisterForClicks("LeftButtonUp")
 		r:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -(i - 1) * ROW_H - 1)
@@ -702,6 +718,7 @@ local function buildList(p)
 		end)
 		f.rows[i] = r
 	end
+	for i = 1, ROWS do f.addRow(i) end
 	f.thumb = fill(list, C.edge, "OVERLAY")
 	f.thumb:SetWidth(3)
 
@@ -763,24 +780,48 @@ local function autoPick(rows)
 	state.key = best and best.key or nil
 end
 
--- Room for this many rows of town buttons. The window grows downward: its top left corner stays where it is.
-local function fitTowns(n)
-	if n == f.chipRows then return end
-	f.chipRows, f.movedAt = n, GetTime()
-	local left, top = f:GetLeft(), f:GetTop()
-	if left and top then
-		f:ClearAllPoints()
-		f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-	end
-	f:SetHeight(HEIGHT + (n - 1) * CHIP_H)
-end
-
 -- The list starts under this many rows of town buttons. The panel stays at the bottom of the window, however many rows there is room for.
 local function placeList(n)
+	f.listAt = n
 	f.low:ClearAllPoints()
 	f.low:SetPoint("TOPLEFT", f.low:GetParent(), "TOPLEFT", 0, -(n - 1) * CHIP_H)
 	f.panel:ClearAllPoints()
 	f.panel:SetPoint("TOPLEFT", f.low, "TOPLEFT", 1, -(114 + ROWS * ROW_H + (f.chipRows - n) * CHIP_H))
+end
+
+-- The window grows downward: its top left corner stays where it is.
+local function pin(left, top)
+	if not (left and top) then return end
+	f:ClearAllPoints()
+	f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+end
+
+-- As many rows as the player wants (GuberDB.rows), or as the screen has room for.
+local function setRows()
+	local chips = (f.chipRows - 1) * CHIP_H
+	local want = type(GuberDB.rows) == "number" and GuberDB.rows or USUAL
+	local fit = math.floor((UIParent:GetHeight() / f:GetScale() - BARE - chips) / ROW_H)
+	ROWS = math.max(FEWEST, math.min(MOST, math.floor(want), fit))
+	f:SetHeight(BARE + ROWS * ROW_H + chips)
+	for i = #f.rows + 1, ROWS do f.addRow(i) end
+	f.list:SetHeight(ROWS * ROW_H + 2)
+	f.none:SetHeight(ROWS * ROW_H)
+	f.none.alert:SetPoint("TOPLEFT", f.none, "TOPLEFT", 28, -math.min(140, ROWS * ROW_H - 44))
+	placeList(f.listAt or 1)
+end
+
+-- The window and all in it, bigger or smaller (GuberDB.scale). One that is higher than the screen with the fewest rows is made to fit.
+local function fitSize(s)
+	local most = UIParent:GetHeight() / (BARE + FEWEST * ROW_H + (CHIP_ROWS - 1) * CHIP_H)
+	return math.max(SMALLEST, math.min(type(s) == "number" and s or 1, BIGGEST, most))
+end
+
+-- Room for this many rows of town buttons.
+local function fitTowns(n)
+	if n == f.chipRows then return end
+	f.chipRows, f.movedAt = n, GetTime()
+	pin(f:GetLeft(), f:GetTop())
+	setRows()
 end
 
 local function drawTowns(places, only) -- only: without "Anywhere"
@@ -825,7 +866,7 @@ end
 local function drawRows(show)
 	state.offset = math.max(0, math.min(state.offset, #show - ROWS))
 	for i, r in ipairs(f.rows) do
-		local d = show[i + state.offset]
+		local d = i <= ROWS and show[i + state.offset] or nil
 		shown(r, d ~= nil)
 		r.driver = d
 		r.chosen = d ~= nil and not d.head and not state.riding and d.key == (d.other and state.other or not d.other and state.key)
@@ -1252,7 +1293,7 @@ end
 -- The trips, in the place of the drivers: three numbers, and every ride under them
 ---------------------------------------------------------------------------
 
-local TRIP_TOP, TRIP_ROWS = 104, 13 -- the room over the list, and the most rows a tall window has room for
+local TRIP_TOP, TRIP_ROWS = 104, 23 -- the room over the list, and the most rows a tall window has room for
 
 local function buildTrips(p)
 	local a = CreateFrame("Frame", nil, p)
@@ -1285,7 +1326,7 @@ local function buildTrips(p)
 	a.none:SetText("No trips yet. Your first ride shows up here.")
 	rule(a, -TRIP_TOP + 1)
 	a.rows = {}
-	for i = 1, TRIP_ROWS do
+	function a.addRow(i)
 		local r = CreateFrame("Frame", nil, a)
 		r:SetPoint("TOPLEFT", a, "TOPLEFT", 0, -TRIP_TOP - (i - 1) * ROW_H)
 		r:SetSize(WIDTH - 2, ROW_H)
@@ -1345,6 +1386,7 @@ local function drawTrips()
 	shown(a.none, #list == 0)
 	local room = math.max(1, math.min(TRIP_ROWS, math.floor((f:GetHeight() - 39 - 32 - TRIP_TOP) / ROW_H)))
 	state.tripOffset = math.max(0, math.min(state.tripOffset or 0, #list - room))
+	for i = #a.rows + 1, math.min(room, #list) do a.addRow(i) end
 	for i, r in ipairs(a.rows) do
 		local t = i <= room and list[i + state.tripOffset] or nil
 		shown(r, t ~= nil)
@@ -1584,10 +1626,111 @@ local function savePlace()
 	if left and top then GuberDB.place = { "TOPLEFT", "BOTTOMLEFT", left, top } end
 end
 
+-- The player drags the bottom edge for more or fewer rows, or the corner for a bigger or smaller window. Not in a fight: the game's own
+-- button over Summon could not go along. A double click on either puts both back.
+local sizing -- while the mouse is down: where it and the window were (in UIParent's measure)
+local function mouse()
+	local x, y = GetCursorPosition()
+	local k = UIParent:GetEffectiveScale()
+	return x / k, y / k
+end
+local function setSize(s, left, top) -- left, top: the corner that stays, in UIParent's measure
+	f:SetScale(s)
+	pin(left / s, top / s)
+	setThin()
+	setRows()
+end
+local function corner()
+	local s = f:GetScale()
+	return (f:GetLeft() or 0) * s, (f:GetTop() or 0) * s
+end
+local function stopSizing()
+	if not sizing then return end
+	local grip = sizing.grip
+	sizing = nil
+	if not grip:IsMouseOver() then grip.light(false) end
+	savePlace()
+	redraw()
+	pcall(UI.SyncSecure)
+end
+local function resize()
+	if InCombatLockdown() then return stopSizing() end
+	local s, x, y = sizing, mouse()
+	if s.edge then
+		local n = math.max(FEWEST, math.min(MOST, math.floor(s.rows + (s.y - y) / (ROW_H * s.scale) + 0.5)))
+		if n == s.now then return end
+		s.now, GuberDB.rows = n, n
+		setRows()
+		GuberDB.rows = ROWS -- (no more than there is room for)
+		return redraw()
+	end
+	-- how far the mouse went along the line from the corner that stays to the one that is dragged
+	local w, h = WIDTH * s.scale, s.height * s.scale
+	local new = s.scale * (1 + ((x - s.x) * w + (s.y - y) * h) / (w * w + h * h))
+	new = math.floor(new * 100 + 0.5) / 100
+	if math.abs(new - 1) <= 0.03 then new = 1 end -- (the usual size is easy to find again)
+	new = fitSize(new)
+	if new == s.now then return end
+	s.now, GuberDB.scale = new, new
+	local rows = ROWS
+	setSize(new, s.left, s.top)
+	if ROWS ~= rows then redraw() end
+end
+local function buildGrip(edge)
+	local g = CreateFrame("Frame", nil, f)
+	g:SetFrameLevel(f:GetFrameLevel() + 20)
+	g:EnableMouse(true)
+	local marks = {}
+	local function mark(w, h, ...)
+		local t = fill(g, C.edge, "OVERLAY")
+		t:SetSize(w, h)
+		t:SetPoint(...)
+		marks[#marks + 1] = t
+	end
+	if edge then
+		g:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, 5)
+		g:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -16, -5)
+		mark(36, 2, "BOTTOM", f, "BOTTOM", 0, 3)
+	else
+		g:SetPoint("TOPLEFT", f, "BOTTOMRIGHT", -16, 16)
+		g:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 5, -5)
+		for i = 0, 2 do
+			for j = 0, 2 - i do mark(2, 2, "BOTTOMRIGHT", f, "BOTTOMRIGHT", -3 - i * 4, 3 + j * 4) end
+		end
+	end
+	function g.light(on)
+		local c = on and C.gold or C.edge
+		for _, t in ipairs(marks) do t:SetColorTexture(c[1], c[2], c[3], 1) end
+	end
+	g:SetScript("OnEnter", function() g.light(true) end)
+	g:SetScript("OnLeave", function() if not (sizing and sizing.grip == g) then g.light(false) end end)
+	g:SetScript("OnMouseDown", function(_, which)
+		if which ~= "LeftButton" or InCombatLockdown() then return end
+		local left, top = corner()
+		if GetTime() - (f.gripAt or -1) < 0.4 then
+			f.gripAt, GuberDB.rows, GuberDB.scale = nil, nil, nil
+			setSize(fitSize(), left, top)
+			savePlace()
+			redraw()
+			return pcall(UI.SyncSecure)
+		end
+		f.gripAt = GetTime()
+		if Secure.hideOverlays then pcall(Secure.hideOverlays) end
+		local x, y = mouse()
+		sizing = { grip = g, edge = edge, x = x, y = y, left = left, top = top, rows = ROWS, scale = f:GetScale(), height = f:GetHeight() }
+		sizing.now = edge and ROWS or sizing.scale
+		pin(f:GetLeft(), f:GetTop())
+	end)
+	g:SetScript("OnMouseUp", stopSizing)
+	return g
+end
+
 local function build()
 	f = CreateFrame("Frame", "GuberFrame", UIParent)
 	f:Hide()
-	f:SetSize(WIDTH, HEIGHT)
+	f:SetScale(fitSize(GuberDB.scale)) -- (first: the saved place is in this measure)
+	f:SetSize(WIDTH, BARE + ROWS * ROW_H)
+	setThin()
 	f:SetFrameStrata("HIGH")
 	f:SetToplevel(true)
 	f:EnableMouse(true)
@@ -1637,20 +1780,26 @@ local function build()
 	buildPanel(p)
 	buildTrips(p)
 	buildSettings(p)
+	f.edge, f.corner = buildGrip(true), buildGrip(false)
+	setRows()
 	f.view = view
 	view("ride")
 
 	f.waited = 0
 	f:SetScript("OnUpdate", function(self, dt)
+		if sizing then resize() end
 		self.waited = self.waited + dt
 		if self.waited >= (self.dirty and 0.5 or 1) then redraw() end
 	end)
 	f:SetScript("OnShow", function()
 		f.opening, f.stale = true, true
+		setThin()
+		setRows() -- (the screen may be another size by now)
 		view("ride")
 		redraw()
 	end)
 	f:SetScript("OnHide", function()
+		stopSizing()
 		f.search:ClearFocus()
 	end)
 	UISpecialFrames[#UISpecialFrames + 1] = "GuberFrame" -- (Escape closes it)

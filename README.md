@@ -19,6 +19,7 @@ Guber is a fork of [Wuber](https://github.com/WuberAddon/wuber) by Anita Lift. I
 - Finds mage portals: the Portals tab lists mages who advertise portals in Trade, Services, General or /yell, with their price, or "Free". Pick a city and whisper them from the same window, or press **Yell for one** to ask everybody near you
 - Checks the game's Looking For Group window: **Check LFG** lists the warlocks under Custom, with their note
 - Can tell your party where you are going when you leave it for a summon (a switch in Settings, on at first)
+- Can be resized: drag the bottom edge for more or fewer rows, or the bottom right corner for a bigger or smaller window. Double-click either to reset
 - Keeps a list of your trips, the time you saved and what you spent
 
 You pay your driver yourself, in the normal trade window.
