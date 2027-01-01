@@ -8,7 +8,7 @@
 local _, own = ...
 local W = Wuber -- Guber's own copy of Wuber's network, or the installed Wuber when that is on (Boot.lua)
 local ALONE = W ~= nil and W == own
-local VERSION = "1.8.22"
+local VERSION = "1.8.27"
 local Board = {}
 Guber = Board
 
@@ -481,7 +481,7 @@ local function portals()
 			end
 			e.place = #to > 0 and table.concat(to, ", ") or "Any city"
 			e.words = (e.place .. "\n" .. table.concat(e.go, "\n") .. "\n" .. e.name):lower()
-			e.other, e.chat, e.state, e.fare = true, true, "open", e.price and W.MoneyShown(e.price) or "Ask"
+			e.other, e.chat, e.state, e.fare = true, true, "open", e.price == 0 and "Free" or e.price and W.MoneyShown(e.price) or "Ask"
 			e.short = W.ShowName(e.name, "driver", "full")
 			e.line = e.short .. (e.from and " in " .. (W.PlaceLabel(e.from) or e.from) or "")
 		end
@@ -623,6 +623,11 @@ local function buildTop(p)
 	f.check:SetSize(66, 24)
 	f.check:SetPoint("TOPRIGHT", low, "TOPRIGHT", -PAD - 116, -83)
 	f.check.label:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+	-- (Portals, in the place of the sort button) the game lets an addon yell on a real click only
+	f.yell = button(low, "plain", "Yell for one", 13, function() Board.Yell() end)
+	f.yell:SetSize(100, 24)
+	f.yell:SetPoint("TOPRIGHT", low, "TOPRIGHT", -PAD, -83)
+	f.yell:Hide()
 end
 
 -- The words for a Mage, short enough to be seen whole: they always say where to, the city that is looked for or the only one the Mage
@@ -768,9 +773,14 @@ local function fitTowns(n)
 		f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 	end
 	f:SetHeight(HEIGHT + (n - 1) * CHIP_H)
+end
+
+-- The list starts under this many rows of town buttons. The panel stays at the bottom of the window, however many rows there is room for.
+local function placeList(n)
 	f.low:ClearAllPoints()
 	f.low:SetPoint("TOPLEFT", f.low:GetParent(), "TOPLEFT", 0, -(n - 1) * CHIP_H)
-	pcall(UI.SyncSecure) -- (Wuber's own button goes along with Summon and Cancel)
+	f.panel:ClearAllPoints()
+	f.panel:SetPoint("TOPLEFT", f.low, "TOPLEFT", 1, -(114 + ROWS * ROW_H + (f.chipRows - n) * CHIP_H))
 end
 
 local function drawTowns(places, only) -- only: without "Anywhere"
@@ -804,7 +814,10 @@ local function drawTowns(places, only) -- only: without "Anywhere"
 		end
 		line = math.min(line, CHIP_ROWS)
 		-- (while it is open it only grows: nothing jumps up and down as drivers come and go)
-		if line > f.chipRows or f.opening then fitTowns(line) end
+		local grow = line > f.chipRows or f.opening
+		if grow then fitTowns(line) end
+		placeList(only and line or f.chipRows) -- (Portals has one row where Ride may have six: no gap is left)
+		if grow then pcall(UI.SyncSecure) end -- (Wuber's own button goes along with Summon and Cancel)
 		f.opening = false
 	end
 end
@@ -860,6 +873,7 @@ local function drawList(rows, open, all, note, show)
 		or any and (open == 1 and "1 driver ready" or open .. " drivers ready") or "")
 	say(f.sort.label, state.sort == "price" and "Sorted by price" or "Sorted by place")
 	shown(f.sort, any)
+	shown(f.yell, false)
 	shown(f.check, not status and not state.riding and f.count:GetStringWidth() < 124) -- (a longer line has its place)
 	shown(f.list, #show > 0)
 	shown(f.none, #show == 0 and not state.riding)
@@ -1022,6 +1036,31 @@ function Board.Whisper()
 	if pcall(chat.SendChatMessage or SendChatMessage, text, "WHISPER", nil, W.Tell(e.name)) then sent[e.key] = GetTime() end
 	redraw()
 end
+-- A yell for a portal from the city the player is in (f.here) to the picked one (f.goal), at most one in YELL_WAIT s
+local YELL_WAIT = 30
+local yelledAt, askCity
+local function yellWords()
+	if not f.here or not f.goal then return nil end
+	return "WTB portal from " .. (W.PlaceLabel(f.here) or f.here) .. " to " .. (W.PlaceLabel(f.goal) or f.goal) .. ", please whisper me!"
+end
+local function yellRest() return yelledAt and math.max(0, math.ceil(YELL_WAIT - (GetTime() - yelledAt))) or 0 end
+function Board.Yell()
+	if yellRest() > 0 then return end
+	local _, now = own.Portals.Cities()
+	if now ~= f.here then return redraw() end -- (the player has just travelled: the words are for the city before)
+	local text = yellWords()
+	if not text then
+		askCity = GetTime() + 4
+		return redraw()
+	end
+	local chat = type(C_ChatInfo) == "table" and C_ChatInfo or {}
+	if type(chat.InChatMessagingLockdown) == "function" and chat.InChatMessagingLockdown() then
+		return print("|cffffd100Guber:|r the game takes no yells from an addon in here.")
+	end
+	if pcall(chat.SendChatMessage or SendChatMessage, text, "YELL") then yelledAt = GetTime() end
+	redraw()
+end
+
 local function drawOther(e)
 	local a = f.panel
 	a.title:SetWidth(262) -- (no Cancel beside it)
@@ -1105,13 +1144,22 @@ local function drawPortals()
 		or #show == 1 and "1 mage selling portals" or #show .. " mages, cheapest first")
 	shown(f.sort, false)
 	shown(f.check, false)
+	local rest, words = yellRest(), yellWords()
+	shown(f.yell, f.here ~= nil)
+	say(f.yell.label, rest > 0 and "Again in " .. rest .. "s" or "Yell for one")
+	tint(f.yell.label, rest == 0 and words and C.gold or C.muted)
+	if words then askCity = nil end
+	if askCity and GetTime() < askCity then
+		tint(f.count, C.gold)
+		say(f.count, "Pick a city at the top first")
+	end
 	shown(f.list, any)
 	shown(f.none, not any)
 	f.list:SetAlpha(1)
 	if any then drawRows(show)
 	else
 		say(f.none.title, there and "You are in " .. there .. " already" or total > 0 and "No portals there now" or "No portals heard yet")
-		say(f.none.help, (total > 0 or there) and "Clear the search to see every mage." or "Guber listens to Trade and /yell. Mages who sell portals show up here.")
+		say(f.none.help, (total > 0 or there) and "Clear the search to see every mage." or "Guber listens to Trade, Services, General and /yell. Mages who sell portals show up here." .. (f.here and " You can also yell for one." or ""))
 		shown(f.none.alert, false)
 	end
 	local e = pickedOther()
@@ -1126,10 +1174,16 @@ local function drawPortals()
 	end
 	shown(f.cancel, false)
 	if e then return drawOther(e) end
-	say(a.title, any and "Pick a mage" or "")
-	say(a.help, any and "Click one above to whisper them." or "")
+	say(a.title, any and "Pick a mage" or words and "Yell for a portal" or "")
+	say(a.help, any and not words and "Click one above to whisper them." or "")
 	tint(a.small, C.muted)
-	say(a.small, any and "You need to be in the same city as the mage." or "")
+	say(a.small, any and not words and "You need to be in the same city as the mage." or "")
+	if words then -- (what a click on the button says out loud)
+		shown(a.note, true)
+		a.note:SetFont(BODY_FONT, 14, "")
+		a.note:SetHeight(70)
+		say(a.note, (any and "Click one above to whisper them, or yell:\n" or "Yell for one says:\n") .. words)
+	end
 	say(a.price, "")
 	shown(f.leave, false)
 	shown(f.ask, false)
@@ -1425,7 +1479,7 @@ local function drawSettings()
 	for _ in pairs(type(W.db.hidden) == "table" and W.db.hidden or {}) do n = n + 1 end
 	shown(r, n > 0 and type(W.ShowAllDrivers) == "function")
 	say(r.help, n == 1 and "1 driver is hidden from your list" or n .. " drivers are hidden from your list")
-	say(a.about, "Guber " .. VERSION .. " · built on Wuber " .. tostring(W.VERSION or "") .. " by Anita Lift")
+	say(a.about, "Guber " .. VERSION)
 end
 
 -- Ride and Portals share the search, the list and the panel; each keeps what was typed and picked in it. state.tab: whose these are now

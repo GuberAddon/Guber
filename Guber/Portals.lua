@@ -1,4 +1,4 @@
--- Guber: Mages who sell portals to a city in the Trade or Services channel, or with a /yell. Only listened to: nothing is sent.
+-- Guber: Mages who sell portals to a city in the Trade, Services or General channel, or with a /yell. Only listened to: nothing is sent.
 
 local _, own = ...
 local W = Wuber
@@ -10,7 +10,7 @@ local KEEP, MOST = 600, 60 -- seconds an offer stays after it was last said; off
 local BUYS = { "wtb", "lf", "lfm", "lf1m", "iso", "looking for", "need", "want", "buying", "any mage", "any mages", "anyone", "can someone", "can i" }
 local SELLS = { "wts", "selling", "sell", "sells", "offering", "for sale" }
 local OFFERS = { "available", "pst", "whisper", "w me", "msg me", "open", "up", "tips", "cheap" } -- (with the word "portal", and nothing of BUYS)
-local ASKS = { "anyone selling", "anybody selling", "mage selling", "mages selling", "someone selling", "who sells", "dark portal" }
+local ASKS = { "anyone selling", "anybody selling", "mage selling", "mages selling", "someone selling", "who sells", "any free", "dark portal" }
 
 local function readable(v)
 	if type(canaccessvalue) == "function" and not canaccessvalue(v) then return nil end
@@ -64,7 +64,16 @@ local function firstPrice(s)
 	return copper
 end
 
--- What a line offers: the cities it goes to (empty: any), the city it starts in or nil, the price or nil. nil: no offer of a portal.
+-- "Free ports", "Portals to UC free!": the portal itself is free, not the water that comes with it
+local function isFree(low, line, portal)
+	if low:find("?", 1, true) then return false end
+	if line:find(" free portals? ") or line:find(" free ports? ") or line:find(" free mage port") then return true end
+	local part = (low:sub(portal):match("^[^,;.!&+]+") or ""):gsub("%sand%s.*", "")
+	local _, last = part:find("%f[%a]free%f[%A]")
+	return last ~= nil and not part:find("^%s+%a", last + 1)
+end
+
+-- What a line offers: the cities it goes to (empty: any), the city it starts in or nil, the price (0: free) or nil. nil: no offer of a portal.
 function Portals.Read(text)
 	local low = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", ""):gsub("|T.-|t", "")
 	-- ("if" is Ironforge only in capitals)
@@ -72,11 +81,11 @@ function Portals.Read(text)
 	local portal = low:find("%f[%a]portals?%f[%A]") or low:find("%f[%a]ports?%f[%A]")
 	if not portal then return nil end
 	local line = " " .. low:gsub("[^%w\128-\255]+", " ") .. " "
-	local price = firstPrice(low:sub(portal)) or firstPrice(low)
+	local price = firstPrice(low:sub(portal)) or firstPrice(low) or isFree(low, line, portal) and 0 or nil
 	local sells = hasOne(line, SELLS)
 	if hasOne(line, ASKS) or not sells and hasOne(line, BUYS) or line:find(" wtb ", 1, true) and not line:find(" wts ", 1, true) then return nil end
 	local many = line:find(" portals ", 1, true) and not low:find("?", 1, true)
-	local offers = sells or price or many and line:find("^ +portals ") or line:find(" portals? ") and hasOne(line, OFFERS)
+	local offers = sells or price or many and line:find("^ +portals ") or (line:find(" portals? ") or line:find(" ports ", 1, true) and not low:find("?", 1, true)) and hasOne(line, OFFERS)
 	if not offers and not many then return nil end
 	if not cities then readCities() end
 	local to, from = {}, nil
@@ -121,17 +130,20 @@ end
 local function heard(event, text, sender, _, _, _, _, zoneID, _, channel, _, _, guid)
 	text, sender = readable(text), readable(sender)
 	if not text or not sender or not text:lower():find("port", 1, true) then return end
+	local near = event == "CHAT_MSG_YELL" -- (a yell and General are heard in the same city only)
 	if event == "CHAT_MSG_CHANNEL" then
 		channel = (readable(channel) or ""):lower()
-		if not (type(canaccessvalue) == "function" and not canaccessvalue(zoneID)) and (zoneID == 2 or zoneID == 42) then channel = "trade" end
-		if not channel:find("trade", 1, true) and not channel:find("services", 1, true) then return end
+		local known = not (type(canaccessvalue) == "function" and not canaccessvalue(zoneID))
+		if known and (zoneID == 2 or zoneID == 42) then channel = "trade" elseif known and zoneID == 1 then channel = "general" end
+		near = channel:find("^general") ~= nil
+		if not near and not channel:find("trade", 1, true) and not channel:find("services", 1, true) then return end
 	end
 	local to, from, price = Portals.Read(text)
 	if not to or not isMage(guid) then return end
 	local name = W.CleanName(sender)
 	local key = name and W.Key(name)
 	if not key or key == W.myKey then return end
-	if not from and event == "CHAT_MSG_YELL" then -- (a yell is heard in the same city only)
+	if not from and near then
 		local _, here = Portals.Cities()
 		from = here
 	end

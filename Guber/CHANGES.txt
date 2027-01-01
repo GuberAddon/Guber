@@ -11,6 +11,11 @@ Changed on 2026-12-30:
 - 1.3.0: Eats and Stowaways are switched off in the code; Wrapped, the week, the ride streak and the rider level are no longer shown.
 - 1.3.1: the driver's streak line is no longer shown.
 - 1.3.2: Guber's own look is put on once, over a theme picked earlier; the Food link is gone.
+- 1.8.27: Settings shows Guber's version only; where the code comes from is in NOTICE and Guber.toc.
+- 1.8.26: Mages who give portals away ("Free ports! Tips appreciated") are listed too, as "Free".
+- 1.8.25: Mages who sell portals in General chat are listed too. No more empty gap under the city buttons in Portals.
+- 1.8.24: "Yell for one" looks like a button.
+- 1.8.23: "Yell for one" in Portals: a click yells for a portal from the city you are in to the picked one, at most every 30 seconds.
 - 1.8.22: a city lists every Mage, those who offer it first, and the whisper always says where to. More ways to offer portals are read.
 - 1.8.21: Portals has a button for each city but the one you are in, and no "Anywhere": a click on the same city again shows all.
 - 1.8.20: the whisper to a Mage is shorter, and names the city that is picked at the top.
