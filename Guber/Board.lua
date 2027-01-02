@@ -8,7 +8,7 @@
 local _, own = ...
 local W = Wuber -- Guber's own copy of Wuber's network, or the installed Wuber when that is on (Boot.lua)
 local ALONE = W ~= nil and W == own
-local VERSION = "1.8.28"
+local VERSION = "1.8.32"
 local Board = {}
 Guber = Board
 
@@ -379,11 +379,11 @@ local function drivers()
 end
 
 -- What the list shows. Ride: the drivers, and under them the Warlocks from the game's own Looking For Group window (Lfg.lua) in a
--- random order: their price stands only in their note, which the game lets an addon show but not read. Portals: the Mages who sell
--- portals in the chat (Portals.lua), by price. others: the Warlocks or Mages that are shown.
+-- random order: their price stands only in their note, which the game lets an addon show but not read. Then the summoners who advertise
+-- in the chat (Portals.lua), by price. Portals: the Mages who sell portals in the chat, by price. others: all that are no drivers.
 local LFG_KEEP = 600 -- seconds
 local list, others = {}, {}
-local lfgHead = { head = true, state = "head" }
+local lfgHead, adsHead = { head = true, state = "head" }, { head = true, state = "head" }
 local function near(e, q, names)
 	if q == "" or e.words:find(q, 1, true) then return true end
 	if e.to and #e.to == 0 then -- (a Mage who names no city goes to any)
@@ -434,6 +434,30 @@ local function warlocks(q, names, drivers)
 		or "From LFG: " .. (#some == 1 and "1 warlock" or #some .. " warlocks") .. ", price in the note"
 	append(lfgHead, some)
 end
+local function ads(q, names, drivers)
+	local some, total = {}, 0
+	for _, e in ipairs(own.Ads.List()) do
+		if not e.words then
+			local to = {}
+			for i, name in ipairs(e.go) do to[i] = W.PlaceLabel(name) or name end
+			e.other, e.ad, e.state = true, true, "open"
+			e.fare = e.price == 0 and "Free" or e.price and W.MoneyShown(e.price) .. (e.more and "+" or "") or "Ask"
+			e.short = W.ShowName(e.name, "driver", "full")
+			e.place = #to > 0 and table.concat(to, ", ") or "Ask where to"
+			e.words = (table.concat(to, "\n") .. "\n" .. table.concat(e.go, "\n") .. "\n" .. e.name):lower()
+		end
+		local there = false -- (who is in LFG as well stands there already)
+		for _, x in ipairs(others) do there = there or x.key == e.key end
+		if listed(e) and not there then
+			total = total + 1
+			if near(e, q, names) then some[#some + 1] = e end
+		end
+	end
+	if #some == 0 and (total == 0 or drivers == 0) then return end
+	adsHead.place = #some == 0 and "From chat: none there, " .. total .. " elsewhere"
+		or "From chat: " .. (#some == 1 and "1 summoner" or #some .. " summoners")
+	append(adsHead, some)
+end
 local function typed() return (state.query:lower():gsub("^%s+", ""):gsub("%s+$", "")) end
 -- the places that the typed words may mean, added to names
 local function meant(q, names)
@@ -451,7 +475,9 @@ local function withOthers(rows)
 	for i, d in ipairs(rows) do list[i] = d end
 	f.lfgAt = #list -- (what a check of the LFG window found begins after this row)
 	local q = typed()
-	warlocks(q, meant(q, { guess.place }), #rows)
+	local names = meant(q, { guess.place })
+	warlocks(q, names, #rows)
+	ads(q, names, #rows)
 	return list, others
 end
 
@@ -652,6 +678,13 @@ local function askPortal(d)
 	local to = f.goal or #d.go == 1 and d.go[1] or nil
 	return to and "Hi! Portal to " .. (W.PlaceLabel(to) or to) .. " please?" or ""
 end
+-- The words for a summoner: the town too, when it is the only one in the ad or the one that was typed
+local function askSummon(d)
+	local to = d.ad and #d.go == 1 and d.go[1] or nil
+	local p = d.ad and not to and W.PlaceFromWords(state.query, true)
+	for _, name in ipairs(type(p) == "table" and d.go or {}) do if name == p.name then to = name end end
+	return to and "Hi! Can I get a summon to " .. (W.PlaceLabel(to) or to) .. " please?" or "Hi! Can I get a summon please?"
+end
 local function setWords(text)
 	f.words:SetText(text)
 	f.words:SetCursorPosition(0) -- (a long text shows its beginning)
@@ -709,7 +742,7 @@ local function buildList(p)
 			if d.other then
 				f.search:ClearFocus()
 				if d.chat then f.asked = askPortal(d) end
-				setWords(d.chat and f.asked or "Hi! Can I get a summon please?")
+				setWords(d.chat and f.asked or askSummon(d))
 				return redraw()
 			end
 			f.search:ClearFocus()
@@ -877,18 +910,18 @@ local function drawRows(show)
 			tint(r.place, d.head and C.gold or C.text)
 			tint(r.name, lfg and C.text or d.chat and C.mage or C.driver)
 			tint(r.zone, lfg and C.driver or C.muted)
-			tint(r.price, lfg and C.muted or C.text)
-			local most = d.head and WIDTH - PAD * 2 or d.chat and 250 or 200
+			tint(r.price, lfg and not d.price and C.muted or C.text)
+			local most = d.head and WIDTH - PAD * 2 or d.chat and 250 or d.ad and 165 or 200
 			say(r.place, d.place)
 			r.place:SetWidth(most)
 			r.place:SetWidth(math.min(most, math.ceil(r.place:GetStringWidth()) + 1))
-			r.name:SetWidth((d.head or lfg) and WIDTH - PAD * 2 - 2 or d.chat and 240 or 200)
+			r.name:SetWidth(d.ad and WIDTH - PAD * 2 - 80 or (d.head or lfg) and WIDTH - PAD * 2 - 2 or d.chat and 240 or 200)
 			say(r.zone, lfg and d.short or d.zone or "")
 			r.zone:SetAlpha(d.state == "open" and 1 or 0.6)
 			say(r.name, d.head and "" or lfg and (d.note or "No note") or d.line or d.short)
 			say(r.price, d.fare or "")
-			local ago = d.chat and math.floor((GetTime() - d.at) / 60) or 0
-			say(r.away, d.chat and (ago < 1 and "Just now" or ago .. " min ago") or d.state == "busy" and "Busy" or d.state == "paused" and "Paused" or "")
+			local ago = d.at and d.other and math.floor((GetTime() - d.at) / 60) or 0
+			say(r.away, (d.chat or d.ad) and (ago < 1 and "Just now" or ago .. " min ago") or d.state == "busy" and "Busy" or d.state == "paused" and "Paused" or "")
 			r.place:SetAlpha((d.head or d.state == "open") and 1 or 0.6)
 			r.price:SetAlpha(d.state == "open" and 1 or 0.6)
 		end
@@ -966,8 +999,7 @@ local function buildPanel(p)
 		local booking = W.Mod("UI.Rider.Booking")
 		local leave = UI.LeaveGroup or type(booking) == "table" and booking.leaveGroup -- (alone: UI/Shell.lua; else Wuber's own)
 		if type(leave) ~= "function" then return end
-		Board.TellParty()
-		leave()
+		Board.Goodbye(leave)
 	end)
 	f.leave:SetSize(WIDTH - PAD * 2 - 2, 42)
 	f.leave:SetPoint("BOTTOMLEFT", a, "BOTTOMLEFT", PAD, 8)
@@ -1055,15 +1087,44 @@ end
 local toldAt
 local function tellParty()
 	local d = state.key and UI.Driver(state.key) or nil
-	if GuberDB.tellParty == false or not d or not IsInGroup() or toldAt and GetTime() - toldAt < 10 then return end
-	if type(W.Restricted) == "function" and W.Restricted() then return end -- (the game takes no chat from an addon in a fight)
-	toldAt = GetTime()
+	if GuberDB.tellParty == false or not IsInGroup() or toldAt and GetTime() - toldAt < 10 then return end
+	if type(W.Restricted) == "function" and W.Restricted() then -- (the game takes no chat from an addon in a fight)
+		return print("|cffffd100Guber:|r your party was not told: the game takes no messages from an addon right now.")
+	end
+	local text = d and "Leaving the group to get a Guber summon to " .. (W.PlaceLabel(d.dest) or d.dest) .. "."
+		or "Leaving the group to get a Guber summon."
 	local queue = IsInGroup(2) and not IsInGroup(1) -- (a group the game put together has a chat of its own)
 	local send = type(C_ChatInfo) == "table" and C_ChatInfo.SendChatMessage or SendChatMessage
-	pcall(send, "Leaving the group to get a Guber summon to " .. (W.PlaceLabel(d.dest) or d.dest) .. ".",
-		queue and "INSTANCE_CHAT" or IsInRaid() and "RAID" or "PARTY")
+	if not pcall(send, text, queue and "INSTANCE_CHAT" or IsInRaid() and "RAID" or "PARTY") then return end
+	toldAt = GetTime()
+	return text
 end
 Board.TellParty = tellParty
+
+-- Who leaves in the same moment is out of the group before the line gets there. So: tell them, leave once the line is back in the
+-- player's own chat, or after HEARD seconds without it.
+local HEARD = 2
+local ear, going = CreateFrame("Frame"), nil
+local function go()
+	local now = going
+	going = nil
+	ear:UnregisterAllEvents()
+	if now and IsInGroup() then now.leave() end
+end
+ear:SetScript("OnEvent", function(_, _, text)
+	if going and W.Plain(text) == going.text then C_Timer.After(0, go) end
+end)
+function Board.Goodbye(leave)
+	if going then return end -- (clicked again while it waits)
+	local text = tellParty()
+	if not text then return leave() end
+	local mine = { text = text, leave = leave }
+	going = mine
+	C_Timer.After(HEARD, function() if going == mine then go() end end)
+	for _, kind in ipairs({ "PARTY", "PARTY_LEADER", "RAID", "RAID_LEADER", "INSTANCE_CHAT", "INSTANCE_CHAT_LEADER" }) do
+		pcall(ear.RegisterEvent, ear, "CHAT_MSG_" .. kind)
+	end
+end
 
 local sent = {} -- [key] = when: nobody is whispered twice by a double click
 function Board.Whisper()
@@ -1105,10 +1166,11 @@ end
 local function drawOther(e)
 	local a = f.panel
 	a.title:SetWidth(262) -- (no Cancel beside it)
-	a.note:SetHeight(e.chat and 45 or 36)
+	local long = e.chat or e.ad
+	a.note:SetHeight(long and 45 or 36)
 	say(a.title, e.short)
 	say(a.price, e.fare)
-	a.note:SetFont(BODY_FONT, e.chat and #e.note > 90 and 12 or 14, "") -- (a long line from the chat: three rows of it fit)
+	a.note:SetFont(BODY_FONT, long and #e.note > 90 and 12 or 14, "") -- (a long line from the chat: three rows of it fit)
 	say(a.note, e.note or "No note")
 	say(a.help, "")
 	say(a.small, "")
@@ -1123,14 +1185,14 @@ local function drawOther(e)
 	UI.Slot("request", f.ask, nil, "gone")
 end
 
-local function drawPick(all, waiting) -- waiting: drivers are listed, and none of them is ready ("other": only Warlocks from LFG are)
+local function drawPick(all, waiting) -- waiting: drivers are listed, and none of them is ready ("other": only those from LFG or the chat are)
 	local a = f.panel
 	local d = state.key and UI.Driver(state.key) or nil
 	local place = waiting and alertPlace() or nil
 	sayAlert(f.alert, place)
 	if waiting then
 		say(a.title, waiting == "other" and "No drivers found" or "Nobody is ready now")
-		say(a.help, waiting == "other" and "The summoners above are from LFG." or "The drivers above are busy or paused.")
+		say(a.help, waiting == "other" and "The summoners above are from LFG or chat." or "The drivers above are busy or paused.")
 		tint(a.small, C.muted)
 		say(a.small, place and "Set an alert and you can close this window." or "Type a town to set an alert.")
 		say(a.price, "")
@@ -1435,7 +1497,7 @@ local SETS = {
 		return W.db.thankWhisper ~= false and W.db.thankText ~= ""
 	end, function(on)
 		W.db.thankWhisper = on
-		if on and W.db.thankText == "" then W.db.thankText = "Thank you, {driver}! o/" end
+		if on and W.db.thankText == "" then W.db.thankText = W.THANK_TEXT or "Thank you, {driver}! o/" end
 		W.Fire("SETTINGS", "thankWhisper")
 	end },
 	{ "Ask my guild and group", "Hidden messages that find drivers", plain("groupShare") },

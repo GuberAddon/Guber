@@ -875,7 +875,10 @@ function W.InitDB()
 	if type(db.autoAccept) ~= "boolean" then db.autoAccept = true end
 	if type(db.autoLeave) ~= "boolean" then db.autoLeave = true end
 	if type(db.thankWhisper) ~= "boolean" then db.thankWhisper = true end
-	if type(db.thankText) ~= "string" then db.thankText = W.L["Thank you, {driver}! o/"] end
+	-- (Guber: its own words; the ones from before are changed once. Never "summon" or "ride": a driver's addon reads a request in them)
+	W.THANK_TEXT = "Thank you, {driver}! o/ I'm using the Guber addon."
+	local was = "Thank you, {driver}! o/"
+	if type(db.thankText) ~= "string" or db.thankText == was or db.thankText == W.L[was] then db.thankText = W.THANK_TEXT end
 	-- Simple or Advanced: everyone starts in Simple with this version. A player whose saved data is from
 	-- before is told once (db.simpleNote: the UI shows the line and clears it). No other value changes.
 	if type(db.advanced) ~= "boolean" then

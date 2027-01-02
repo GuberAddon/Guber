@@ -18,6 +18,7 @@ Guber is a fork of [Wuber](https://github.com/WuberAddon/wuber) by Anita Lift. I
 - Can alert you when a driver opens for a town or zone you want, also when the drivers listed are all busy or paused
 - Finds mage portals: the Portals tab lists mages who advertise portals in Trade, Services, General or /yell, with their price, or "Free". Pick a city and whisper them from the same window, or press **Yell for one** to ask everybody near you
 - Checks the game's Looking For Group window: **Check LFG** lists the warlocks under Custom, with their note
+- Lists summoners who advertise in Trade, Services, General or /yell under **From chat**, with their town and price, so you can whisper them
 - Can tell your party where you are going when you leave it for a summon (a switch in Settings, on at first)
 - Can be resized: drag the bottom edge for more or fewer rows, or the bottom right corner for a bigger or smaller window. Double-click either to reset
 - Keeps a list of your trips, the time you saved and what you spent
@@ -36,7 +37,7 @@ You don't need Wuber. If both are installed, Guber uses the Wuber that is alread
 
 Guber uses Wuber's network: hidden addon messages between players. The drivers it shows are players who use Wuber to sell summons. Guber has no driver mode, so to sell summons, use Wuber.
 
-Portals come from the chat your character can see. Guber only reads it, and whispers or yells only when you press the button.
+Portals and the summoners under **From chat** come from the chat your character can see. Guber only reads it, and whispers or yells to them only when you press the button.
 
 ## What changed from Wuber
 
